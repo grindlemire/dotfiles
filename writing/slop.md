@@ -99,6 +99,10 @@ each `rewrite:` line into a case it must leave alone, so keep both exact.
   rewrite: "to address this"
   flagged: "it has three parts"
   rewrite: "it needs three things"
+- **"shape"** as a stand-in noun for a structure or arrangement just
+  described ("That shape is a stack"). Name the thing directly.
+  flagged: "That shape is a stack, which splits a feature into small reviews that build on each other and land in order, bottom first."
+  rewrite: "That's a stack, which splits a feature into small reviews that build on each other and land in order, bottom first."
 - **"enterprise"** repeated. Say "organization".
 - **Incidental brand names** (Drive) when any equivalent would do. Write
   "internal docs" so the brand doesn't become the focus.
