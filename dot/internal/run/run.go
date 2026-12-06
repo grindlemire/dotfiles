@@ -1,0 +1,260 @@
+// Package run runs external commands for dots: capturing output, streaming it,
+// adding environment variables, and printing instead of running under
+// --dry-run.
+package run
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/grindlemire/dotfiles/dot/internal/config"
+)
+
+// Runner runs commands with shared settings. The zero value runs commands in
+// the current folder with the current environment, streaming to os.Stdout and
+// os.Stderr.
+type Runner struct {
+	Dir    string    // working folder; empty for the current one
+	Env    []string  // KEY=value pairs added to the environment
+	DryRun bool      // Run prints the command instead of running it
+	Out    io.Writer // where streamed stdout and dry-run lines go (default os.Stdout)
+	Err    io.Writer // where streamed stderr goes (default os.Stderr)
+	// Timeout kills the command after this long; zero means no limit.
+	Timeout time.Duration
+}
+
+func (r Runner) out() io.Writer {
+	if r.Out != nil {
+		return r.Out
+	}
+	return os.Stdout
+}
+
+func (r Runner) errw() io.Writer {
+	if r.Err != nil {
+		return r.Err
+	}
+	return os.Stderr
+}
+
+// With returns a copy of r with more environment variables.
+func (r Runner) With(env ...string) Runner {
+	r.Env = append(append([]string{}, r.Env...), env...)
+	return r
+}
+
+// In returns a copy of r that runs commands in dir.
+func (r Runner) In(dir string) Runner {
+	r.Dir = dir
+	return r
+}
+
+func (r Runner) cmd(name string, args ...string) (*exec.Cmd, context.CancelFunc) {
+	path := name
+	if p, ok := Look(name); ok {
+		path = p
+	}
+	ctx, cancel := context.Background(), context.CancelFunc(func() {})
+	if r.Timeout > 0 {
+		ctx, cancel = context.WithTimeout(ctx, r.Timeout)
+	}
+	c := exec.CommandContext(ctx, path, args...)
+	c.Dir = r.Dir
+	if len(r.Env) > 0 {
+		c.Env = append(os.Environ(), r.Env...)
+	}
+	return c, cancel
+}
+
+// Run runs a command that changes something, streaming its output. Under
+// DryRun it prints "would run: <command>" and returns nil.
+func (r Runner) Run(name string, args ...string) error {
+	if r.DryRun {
+		fmt.Fprintf(r.out(), "would run: %s\n", Format(name, args...))
+		return nil
+	}
+	return r.Stream(name, args...)
+}
+
+// Stream runs a command, streaming its output, even under DryRun. Use it for
+// commands that only read, or that take a dry-run flag themselves.
+func (r Runner) Stream(name string, args ...string) error {
+	c, cancel := r.cmd(name, args...)
+	defer cancel()
+	c.Stdout = r.out()
+	c.Stderr = r.errw()
+	return wrap(name, args, c.Run(), nil)
+}
+
+// Interactive runs a command attached to the terminal (stdin included), for
+// commands that may prompt, such as `gh auth login` or `sudo`. Under DryRun
+// it only prints the command.
+func (r Runner) Interactive(name string, args ...string) error {
+	if r.DryRun {
+		fmt.Fprintf(r.out(), "would run: %s\n", Format(name, args...))
+		return nil
+	}
+	c, cancel := r.cmd(name, args...)
+	defer cancel()
+	c.Stdin = os.Stdin
+	c.Stdout = r.out()
+	c.Stderr = r.errw()
+	return wrap(name, args, c.Run(), nil)
+}
+
+// Output runs a command and returns its stdout with surrounding space
+// trimmed. It runs even under DryRun: use it only for commands that read.
+// On failure the error includes the command's stderr.
+func (r Runner) Output(name string, args ...string) (string, error) {
+	out, err := r.Raw(name, args...)
+	return strings.TrimSpace(out), err
+}
+
+// Raw is Output without trimming, for formats where leading space matters
+// (such as `chezmoi status`).
+func (r Runner) Raw(name string, args ...string) (string, error) {
+	c, cancel := r.cmd(name, args...)
+	defer cancel()
+	var stdout, stderr bytes.Buffer
+	c.Stdout = &stdout
+	c.Stderr = &stderr
+	err := c.Run()
+	return stdout.String(), wrap(name, args, err, stderr.Bytes())
+}
+
+// Quiet runs a command, discarding its output, and reports whether it
+// succeeded. It runs even under DryRun.
+func (r Runner) Quiet(name string, args ...string) bool {
+	c, cancel := r.cmd(name, args...)
+	defer cancel()
+	return c.Run() == nil
+}
+
+// Output runs a read-only command with the default Runner.
+func Output(name string, args ...string) (string, error) {
+	return Runner{}.Output(name, args...)
+}
+
+// Error is a failed command.
+type Error struct {
+	Cmd    string
+	Err    error
+	Stderr string
+}
+
+func (e *Error) Error() string {
+	msg := fmt.Sprintf("%s: %v", e.Cmd, e.Err)
+	if e.Stderr != "" {
+		msg += ": " + e.Stderr
+	}
+	return msg
+}
+
+func (e *Error) Unwrap() error { return e.Err }
+
+func wrap(name string, args []string, err error, stderr []byte) error {
+	if err == nil {
+		return nil
+	}
+	return &Error{Cmd: Format(name, args...), Err: err, Stderr: strings.TrimSpace(string(stderr))}
+}
+
+// ExitCode returns the exit code of a failed command, or -1.
+func ExitCode(err error) int {
+	var ee *exec.ExitError
+	if errors.As(err, &ee) {
+		return ee.ExitCode()
+	}
+	return -1
+}
+
+// Look finds a program: $DOT_CHEZMOI or $DOT_MISE for those two if set, else
+// PATH, else ~/.local/bin, where dots installs tools it downloads.
+func Look(name string) (string, bool) {
+	if strings.ContainsRune(name, filepath.Separator) {
+		_, err := os.Stat(name)
+		return name, err == nil
+	}
+	if name == "chezmoi" || name == "mise" {
+		if p := os.Getenv("DOT_" + strings.ToUpper(name)); p != "" {
+			if _, err := os.Stat(p); err == nil {
+				return p, true
+			}
+		}
+	}
+	if p, err := exec.LookPath(name); err == nil {
+		return p, true
+	}
+	p := filepath.Join(config.Home(), ".local", "bin", name)
+	if fi, err := os.Stat(p); err == nil && !fi.IsDir() && fi.Mode()&0o111 != 0 {
+		return p, true
+	}
+	return "", false
+}
+
+// Has reports whether a program can be found.
+func Has(name string) bool {
+	_, ok := Look(name)
+	return ok
+}
+
+// Format renders a command line for messages, quoting arguments that need it.
+func Format(name string, args ...string) string {
+	parts := []string{quote(name)}
+	for _, a := range args {
+		parts = append(parts, quote(a))
+	}
+	return strings.Join(parts, " ")
+}
+
+func quote(s string) string {
+	if s == "" {
+		return "''"
+	}
+	if strings.IndexFunc(s, func(r rune) bool {
+		return !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || strings.ContainsRune("-_./=:,@+%~", r))
+	}) < 0 {
+		return s
+	}
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+}
+
+// Confirm asks a yes/no question on the terminal. def is the answer for an
+// empty line. It returns def when stdin is not a terminal.
+func Confirm(question string, def bool) bool {
+	if !IsTerminal(os.Stdin) {
+		return def
+	}
+	hint := "[y/N]"
+	if def {
+		hint = "[Y/n]"
+	}
+	fmt.Fprintf(os.Stderr, "%s %s ", question, hint)
+	line, err := bufio.NewReader(os.Stdin).ReadString('\n')
+	if err != nil {
+		return def
+	}
+	switch strings.ToLower(strings.TrimSpace(line)) {
+	case "":
+		return def
+	case "y", "yes":
+		return true
+	default:
+		return false
+	}
+}
+
+// IsTerminal reports whether f is a character device (a terminal).
+func IsTerminal(f *os.File) bool {
+	fi, err := f.Stat()
+	return err == nil && fi.Mode()&os.ModeCharDevice != 0
+}
