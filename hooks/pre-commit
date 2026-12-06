@@ -6,18 +6,33 @@
 # skipped. ~/dotfiles-private/install.sh points core.hooksPath here.
 set -euo pipefail
 
+# With dots installed, its check covers this leak check plus a secret scan and
+# the placement rules (see dot/CONTRACT.md). Without it, the shell check
+# below runs as before. Only a dots whose `dots version` answers
+# "dots <version>" counts, so an unrelated or broken binary falls back too.
+if command -v dots >/dev/null 2>&1; then
+  case "$(dots version </dev/null 2>/dev/null || true)" in
+    "dots "[!-]*) exec dots check --staged ;;
+  esac
+fi
+
 list="$HOME/dotfiles-private/denylist"
 [ -f "$list" ] || exit 0
 patterns="$(grep -vE '^[[:space:]]*(#|$)' "$list" || true)"
 [ -n "$patterns" ] || exit 0
 
-# Added lines and the paths of added or renamed files.
+# Added lines and the paths of added or renamed files. Content git would call
+# binary (a NUL byte, or a -diff attribute in .gitattributes, info/attributes
+# or a global attributes file) is still shown: --text, no textconv or external
+# diff, and no global attributes file. grep -a reads it as text, and NUL bytes
+# become line breaks so the shell keeps every line.
 added="$(
-  git diff --cached --no-color --unified=0 --diff-filter=d |
-    grep -E '^\+' | grep -vE '^\+\+\+ ' || true
+  git -c core.attributesFile=/dev/null diff --cached --text --no-textconv --no-ext-diff \
+    --no-color --unified=0 --diff-filter=d |
+    grep -aE '^\+' | grep -avE '^\+\+\+ ' | tr '\000' '\n' || true
   git diff --cached --name-only --diff-filter=AR || true
 )"
-hits="$(printf '%s\n' "$added" | grep -inE -f <(printf '%s\n' "$patterns") || true)"
+hits="$(printf '%s\n' "$added" | grep -ainE -f <(printf '%s\n' "$patterns") || true)"
 [ -z "$hits" ] && exit 0
 
 echo "pre-commit: staged changes match terms in $list:" >&2
