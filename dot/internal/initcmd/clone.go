@@ -7,25 +7,36 @@ import (
 
 	"github.com/grindlemire/dotfiles/dot/internal/config"
 	"github.com/grindlemire/dotfiles/dot/internal/run"
+	"github.com/grindlemire/dotfiles/dot/internal/update"
 )
 
 // noPrompt keeps git from asking for a username or password on the terminal.
 var noPrompt = []string{"GIT_TERMINAL_PROMPT=0", "GCM_INTERACTIVE=never"}
 
 // existing handles a clone that is already there: fetch it (not under
-// --dry-run) and say so. It returns false when dir doesn't exist; an error
-// when something that isn't a clone is in the way.
+// --dry-run), then fast-forward it when it is clean and on its default
+// branch, so init applies current files rather than stale ones. It returns
+// false when dir doesn't exist; an error when something that isn't a clone
+// is in the way.
 func existing(o *options, name, dir string) (bool, error) {
 	if run.IsRepo(dir) {
+		repo := config.Repo{Name: name, Dir: dir}
 		if o.dryRun {
 			fmt.Printf("%s: already cloned at %s\n", name, config.Collapse(dir))
+			_ = update.FastForward(repo, true, os.Stdout)
+			if n, ok := run.Behind(dir); ok && n > 0 {
+				fmt.Printf("%s: (as of its last fetch; the plan below is for what is checked out now)\n", name)
+			}
 			return true, nil
 		}
 		g := run.Runner{Dir: dir, Env: noPrompt}
 		if _, err := g.Output("git", "fetch", "--quiet"); err != nil {
 			fmt.Printf("%s: already cloned at %s; fetch failed (left as is): %v\n", name, config.Collapse(dir), err)
-		} else {
-			fmt.Printf("%s: already cloned at %s; fetched\n", name, config.Collapse(dir))
+			return true, nil
+		}
+		fmt.Printf("%s: already cloned at %s; fetched\n", name, config.Collapse(dir))
+		if err := update.FastForward(repo, false, os.Stdout); err != nil {
+			fmt.Printf("%s: %v\n", name, err)
 		}
 		return true, nil
 	}

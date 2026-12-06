@@ -1,6 +1,7 @@
 // Package initcmd implements `dots init`: set up this machine from the public
 // repo, then the private one, then show the login checklist. Running it again
-// is safe: existing clones are only fetched and the apply is the safe apply.
+// is safe: an existing clone is fetched and fast-forwarded only when it is
+// clean and on its default branch, and the apply is the safe apply.
 // See ../../CONTRACT.md.
 package initcmd
 

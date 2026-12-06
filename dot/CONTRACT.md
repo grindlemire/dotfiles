@@ -156,6 +156,12 @@ Neither source manages a target the other manages. `dots check` enforces this.
 | `dots relay [install\|uninstall\|status]` | |
 | `dots version` | |
 
+`dots init` and `dots update` fetch a clone that already exists and
+fast-forward it when it is clean and on its default branch. A clone with
+local edits, on another branch, or with commits of its own is reported and
+left as it is. Under `--dry-run` neither fetches; they say what they would
+fast-forward as of the last fetch.
+
 Exit codes: 0 success, 1 failure, 2 usage error. Every command that changes
 anything supports `--dry-run` or is itself read-only.
 

@@ -351,3 +351,56 @@ func TestDownloadRelease(t *testing.T) {
 		}
 	}
 }
+
+// TestExistingFastForwards: an existing clone that is clean and on its default
+// branch is moved up to its upstream, so init applies current files; anything
+// else is left alone, and --dry-run only says what it would do.
+func TestExistingFastForwards(t *testing.T) {
+	home := runtest.FakeHome(t)
+	remote := runtest.NewRemote(t)
+	dir := filepath.Join(home, "dotfiles")
+	remote.Clone(t, dir)
+	head := func() string { return strings.TrimSpace(runtest.Git(t, dir, "rev-parse", "HEAD")) }
+
+	remote.Commit(t, "a", "1")
+	runtest.Git(t, dir, "fetch", "--quiet")
+	before := head()
+	ok, err := existing(&options{dryRun: true}, "dotfiles", dir)
+	if !ok || err != nil {
+		t.Fatalf("existing (dry run): %v %v", ok, err)
+	}
+	if head() != before {
+		t.Fatal("dry run moved the branch")
+	}
+
+	remote.Commit(t, "b", "2")
+	if ok, err := existing(&options{}, "dotfiles", dir); !ok || err != nil {
+		t.Fatalf("existing: %v %v", ok, err)
+	}
+	if n, _ := run.Behind(dir); n != 0 || head() == before {
+		t.Fatalf("not fast-forwarded (behind %d)", n)
+	}
+
+	// An untracked file doesn't stop it.
+	remote.Commit(t, "u", "4")
+	runtest.Write(t, filepath.Join(dir, "local-zshrc.sh"), "mine\n")
+	if ok, err := existing(&options{}, "dotfiles", dir); !ok || err != nil {
+		t.Fatalf("existing (untracked): %v %v", ok, err)
+	}
+	if n, _ := run.Behind(dir); n != 0 {
+		t.Errorf("untracked file stopped the fast-forward (behind %d)", n)
+	}
+
+	// A dirty tree is fetched but not moved.
+	remote.Commit(t, "c", "3")
+	runtest.Write(t, filepath.Join(dir, "a"), "local edit\n")
+	if ok, err := existing(&options{}, "dotfiles", dir); !ok || err != nil {
+		t.Fatalf("existing (dirty): %v %v", ok, err)
+	}
+	if n, _ := run.Behind(dir); n != 1 {
+		t.Errorf("dirty clone was moved (behind %d)", n)
+	}
+	if b, _ := os.ReadFile(filepath.Join(dir, "a")); string(b) != "local edit\n" {
+		t.Error("local edit lost")
+	}
+}

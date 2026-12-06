@@ -56,6 +56,12 @@ func Dirty(dir string) (string, error) {
 	return Git(dir, "status", "--short")
 }
 
+// DirtyTracked is Dirty without untracked files: what stops a fast-forward.
+// (git merge --ff-only itself refuses to overwrite an untracked file.)
+func DirtyTracked(dir string) (string, error) {
+	return Git(dir, "status", "--short", "--untracked-files=no")
+}
+
 // Behind counts commits in the upstream that HEAD doesn't have, from local
 // refs only. ok is false when there is no upstream.
 func Behind(dir string) (n int, ok bool) {

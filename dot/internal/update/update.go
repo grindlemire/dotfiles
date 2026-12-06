@@ -88,11 +88,19 @@ func Run(cfg config.Config, dryRun bool, out io.Writer) error {
 // Pull fetches repo and fast-forwards it to its upstream when it is on its
 // default branch with a clean tree. Anything else is reported and left alone.
 func Pull(repo config.Repo, dryRun bool, out io.Writer) error {
-	dir := repo.Dir
-	g := run.Runner{Dir: dir, Env: []string{"GIT_TERMINAL_PROMPT=0"}}
+	g := run.Runner{Dir: repo.Dir, Env: []string{"GIT_TERMINAL_PROMPT=0"}}
 	if _, err := g.Output("git", "fetch", "--quiet"); err != nil {
 		return fmt.Errorf("fetch failed: %w", err)
 	}
+	return FastForward(repo, dryRun, out)
+}
+
+// FastForward moves repo up to its upstream as last fetched, without
+// fetching, when it is on its default branch with a clean tree. Anything
+// else is reported and left alone.
+func FastForward(repo config.Repo, dryRun bool, out io.Writer) error {
+	dir := repo.Dir
+	g := run.Runner{Dir: dir}
 	branch := run.CurrentBranch(dir)
 	def := run.DefaultBranch(dir)
 	switch {
@@ -103,7 +111,7 @@ func Pull(repo config.Repo, dryRun bool, out io.Writer) error {
 		fmt.Fprintf(out, "%s: on branch %s, not %s; not updating it\n", repo.Name, branch, def)
 		return nil
 	}
-	if dirty, err := run.Dirty(dir); err != nil {
+	if dirty, err := run.DirtyTracked(dir); err != nil {
 		return err
 	} else if dirty != "" {
 		fmt.Fprintf(out, "%s: has uncommitted changes; not updating it (see dots status)\n", repo.Name)
@@ -123,7 +131,7 @@ func Pull(repo config.Repo, dryRun bool, out io.Writer) error {
 		return nil
 	}
 	if _, err := g.Output("git", "merge", "--ff-only", "--quiet", "@{u}"); err != nil {
-		fmt.Fprintf(out, "%s: can't fast-forward (local commits?); not updating it\n", repo.Name)
+		fmt.Fprintf(out, "%s: can't fast-forward (local commits, or an untracked file in the way?); not updating it\n", repo.Name)
 		return nil
 	}
 	fmt.Fprintf(out, "%s: fast-forwarded %d commit(s)\n", repo.Name, n)
