@@ -1,0 +1,5 @@
+# Private terms for the leak check: one extended regex per line,
+# case-insensitive. These are made up for the tests.
+acme-?corp
+widgetco
+box1\.example\.internal

@@ -1,0 +1,25 @@
+{{- /* chezmoi:modify-template */ -}}
+{{- /*
+  Test private half of ~/.claude/settings.json: appends one SessionStart hook
+  unless an identical entry is already there, and leaves every other key
+  alone. When nothing is missing the file passes through byte for byte.
+*/ -}}
+{{- $in := .chezmoi.stdin -}}
+{{- $s := dict -}}
+{{- if trim $in -}}{{- $s = fromJson $in -}}{{- end -}}
+{{- $entry := dict "hooks" (list (dict "type" "command" "command" "echo dot-test-private" "timeout" 5)) -}}
+{{- $hooks := dict -}}
+{{- if hasKey $s "hooks" -}}{{- $hooks = index $s "hooks" -}}{{- end -}}
+{{- $arr := list -}}
+{{- if hasKey $hooks "SessionStart" -}}{{- $arr = index $hooks "SessionStart" -}}{{- end -}}
+{{- $have := false -}}
+{{- range $e := $arr -}}
+{{-   if eq (toJson $e) (toJson $entry) -}}{{- $have = true -}}{{- end -}}
+{{- end -}}
+{{- if $have -}}
+{{-   $in -}}
+{{- else -}}
+{{-   $hooks = set $hooks "SessionStart" (append $arr $entry) -}}
+{{-   $s = set $s "hooks" $hooks -}}
+{{    toPrettyJson $s }}
+{{  end -}}

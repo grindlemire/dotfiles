@@ -1,0 +1,16 @@
+{{- /* Test private source config. Same facts as the public source; dots runs
+       chezmoi for this source with --config ~/.config/chezmoi-private/chezmoi.toml.
+       Each prompt's text is its key, because chezmoi matches --promptBool and
+       --promptString on the prompt text (see CONTRACT.md). */ -}}
+{{- $omarchy := false -}}
+{{- if and (eq .chezmoi.os "linux") (stat (joinPath .chezmoi.homeDir ".local/share/omarchy")) -}}
+{{-   $omarchy = true -}}
+{{- end -}}
+{{- $gui := promptBoolOnce . "gui" "gui" (eq .chezmoi.os "darwin") -}}
+{{- $profile := promptStringOnce . "profile" "profile" "full" -}}
+mode = "symlink"
+
+[data]
+omarchy = {{ $omarchy }}
+gui = {{ $gui }}
+profile = {{ $profile | quote }}

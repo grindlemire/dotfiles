@@ -1,0 +1,255 @@
+# CI for the dots program (in dot/) and the public chezmoi source, plus its
+# releases.
+#
+# This runs on the GitHub mirror of the GitStack repo. Jobs are picked by what
+# the push or pull request changed:
+#   dot/**                                  go vet, go test, build
+#   home/**, hooks/**, test/**, dot/**      container tests (Arch, Ubuntu) and
+#                                           a macOS render of the public source
+#   anything                                dots check over the changed range
+#   tag dot/vX.Y.Z                          go checks, then the release
+name: dots
+
+on:
+  push:
+    branches: ["**"]
+    tags: ["dot/v*"]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dot-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
+jobs:
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      base: ${{ steps.range.outputs.base }}
+      head: ${{ steps.range.outputs.head }}
+      dot: ${{ steps.range.outputs.dot }}
+      setup: ${{ steps.range.outputs.setup }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - id: range
+        env:
+          EVENT: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+          BEFORE: ${{ github.event.before }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          set -euo pipefail
+          if [[ $REF == refs/tags/* ]]; then
+            # A release tag: the go checks gate the release; nothing to diff.
+            echo "dot=true" >> "$GITHUB_OUTPUT"
+            echo "setup=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          head=$(git rev-parse HEAD)
+          if [ "$EVENT" = pull_request ]; then
+            head=$PR_HEAD
+            base=$(git merge-base "$PR_BASE" "$PR_HEAD")
+          elif [ -n "$BEFORE" ] && [ "$BEFORE" != 0000000000000000000000000000000000000000 ] &&
+               git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
+            base=$BEFORE
+          else
+            # New branch, or a force push whose old head is gone: compare with
+            # the default branch, or with the parent commit on the default branch itself.
+            base=$(git merge-base "origin/$DEFAULT_BRANCH" "$head" 2>/dev/null || true)
+            if [ -z "$base" ] || [ "$base" = "$head" ]; then
+              base=$(git rev-parse --verify --quiet "$head^" || true)
+            fi
+          fi
+          if [ -z "$base" ]; then
+            # The repo's first commit: check and test everything.
+            echo "dot=true" >> "$GITHUB_OUTPUT"
+            echo "setup=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          changed=$(git diff --name-only "$base" "$head")
+          printf 'changed between %s and %s:\n%s\n' "$base" "$head" "$changed"
+          dot=false setup=false
+          grep -q '^dot/' <<<"$changed" && dot=true
+          grep -qE '^(home|hooks|test|dot)/' <<<"$changed" && setup=true
+          {
+            echo "base=$base"
+            echo "head=$head"
+            echo "dot=$dot"
+            echo "setup=$setup"
+          } >> "$GITHUB_OUTPUT"
+
+  go:
+    needs: changes
+    if: needs.changes.outputs.dot == 'true'
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: dot
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: dot/go.mod
+          cache-dependency-path: dot/go.sum
+      - run: go vet ./...
+      - run: go test ./...
+      - run: CGO_ENABLED=0 go build -o "$RUNNER_TEMP/dots" ./cmd/dots
+
+  check:
+    needs: changes
+    if: needs.changes.outputs.base != ''
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: dot/go.mod
+          cache-dependency-path: dot/go.sum
+      - run: go -C dot build -o "$RUNNER_TEMP/dots" ./cmd/dots
+      # The private repo never reaches third-party runners, so its denylist
+      # isn't here and dots check skips the leak check (it says so in its
+      # output). The secret scan and the placement check still run. The leak
+      # check runs in the pre-commit hook on machines with the private repo.
+      - name: dots check
+        env:
+          BASE: ${{ needs.changes.outputs.base }}
+          HEAD: ${{ needs.changes.outputs.head }}
+        run: |
+          cat > "$RUNNER_TEMP/dots-config.toml" <<EOF
+          public_dir = "$GITHUB_WORKSPACE"
+          private_dir = "$RUNNER_TEMP/no-private-repo"
+          EOF
+          DOTS_CONFIG="$RUNNER_TEMP/dots-config.toml" "$RUNNER_TEMP/dots" check --repo public --range "$BASE..$HEAD"
+
+  containers:
+    needs: changes
+    if: needs.changes.outputs.setup == 'true'
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        distro: [arch, ubuntu]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: dot/go.mod
+          cache-dependency-path: dot/go.sum
+      - run: test/run.sh ${{ matrix.distro }}
+        env:
+          # dots init downloads chezmoi and mise from GitHub inside the
+          # containers; run.sh passes the token in to keep that under the
+          # API rate limit, if dots honours GITHUB_TOKEN.
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  # The public source rendered on macOS in a throwaway HOME: templates, links
+  # and a clean shell start. No run_ scripts, so no GUI apps or package installs.
+  macos:
+    needs: changes
+    if: needs.changes.outputs.setup == 'true'
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install chezmoi
+        run: brew install chezmoi
+      - name: Render the public source
+        run: |
+          set -euo pipefail
+          export HOME="$RUNNER_TEMP/home"
+          export XDG_CONFIG_HOME="$HOME/.config" XDG_CACHE_HOME="$HOME/.cache" \
+                 XDG_DATA_HOME="$HOME/.local/share" XDG_STATE_HOME="$HOME/.local/state"
+          mkdir -p "$HOME"
+          cz() { chezmoi --source "$GITHUB_WORKSPACE" "$@"; }
+          # Prompt texts are the data keys (CONTRACT.md); --promptDefaults
+          # answers any prompt not given here.
+          cz init --promptDefaults --promptBool gui=false --promptString profile=full,signing_key= </dev/null
+          cz apply --exclude=scripts
+          cz status --exclude=scripts | tee "$RUNNER_TEMP/status"
+          test ! -s "$RUNNER_TEMP/status"
+          for p in .zshrc .config/git/config; do
+            test -L "$HOME/$p" && test -e "$HOME/$p" || { echo "$p isn't a working link" >&2; exit 1; }
+          done
+          broken=$(find "$HOME" -type l ! -exec test -e {} \; -print)
+          test -z "$broken" || { echo "dangling links: $broken" >&2; exit 1; }
+          git config --get-all include.path
+          err=$(zsh -i -c exit 2>&1 >/dev/null)
+          test -z "$err" || { echo "zsh -i -c exit wrote to stderr:" >&2; echo "$err" >&2; exit 1; }
+
+  release:
+    needs: go
+    if: startsWith(github.ref, 'refs/tags/dot/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: dot/go.mod
+          cache-dependency-path: dot/go.sum
+      - run: sudo apt-get update && sudo apt-get install -y minisign
+
+      # goreleaser OSS can't strip the dot/ prefix (see .goreleaser.yaml):
+      # give it a local, never-pushed vX.Y.Z tag on the same commit.
+      - name: Tags for goreleaser
+        id: tags
+        run: |
+          set -euo pipefail
+          tag=${GITHUB_REF_NAME}                 # dot/v1.2.3
+          version=${tag#dot/}                    # v1.2.3
+          prev=$(git tag --list 'dot/v*' --sort=-version:refname --merged "$tag^" 2>/dev/null | head -n1 || true)
+          git tag "$version" "$tag^{commit}"
+          {
+            echo "tag=$tag"
+            echo "version=$version"
+            echo "prev=$prev"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Minisign key
+        env:
+          MINISIGN_KEY: ${{ secrets.MINISIGN_KEY }}
+        run: |
+          umask 077
+          printf '%s\n' "$MINISIGN_KEY" > "$RUNNER_TEMP/minisign.key"
+
+      - uses: goreleaser/goreleaser-action@v7
+        with:
+          distribution: goreleaser
+          version: "~> v2"
+          args: release --clean
+        env:
+          GORELEASER_CURRENT_TAG: ${{ steps.tags.outputs.version }}
+          GORELEASER_PREVIOUS_TAG: ${{ steps.tags.outputs.prev }}
+          MINISIGN_KEY_FILE: ${{ runner.temp }}/minisign.key
+          MINISIGN_PASSWORD: ${{ secrets.MINISIGN_PASSWORD }}
+          HOMEBREW_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+          AUR_KEY: ${{ secrets.AUR_KEY }}
+
+      # The GitHub release, on the real tag. goreleaser has already pushed the
+      # formula and PKGBUILD, which point here.
+      - name: GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.tags.outputs.tag }}
+          VERSION: ${{ steps.tags.outputs.version }}
+        run: |
+          set -euo pipefail
+          flags=()
+          [[ $VERSION == *-* ]] && flags+=(--prerelease)
+          gh release create "$TAG" --verify-tag --title "dots ${VERSION#v}" \
+            --notes-file dist/CHANGELOG.md "${flags[@]}" \
+            dist/*.tar.gz dist/checksums.txt dist/checksums.txt.minisig
+
+      - if: always()
+        run: rm -f "$RUNNER_TEMP/minisign.key"

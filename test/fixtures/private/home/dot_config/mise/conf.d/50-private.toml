@@ -1,0 +1,4 @@
+# Test private tools, next to the public conf.d/10-dotfiles.toml. One small
+# CLI: test/run.sh checks that `mise ls` lists it (it skips the installs).
+[tools]
+jq = "latest"

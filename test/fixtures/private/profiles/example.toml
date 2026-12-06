@@ -1,0 +1,7 @@
+# Example `dots sec` profile: environment variable = 1Password reference.
+# The vault and item names are made up.
+[env]
+EXAMPLE_API_KEY = "op://dev-global/Example/EXAMPLE_API_KEY"
+
+[ssh]
+keys = ["op://dev-box1/ssh/private key"]

@@ -1,0 +1,5 @@
+# Test private git config, included from ~/.config/git/config.
+[dottest]
+	private = fixture
+[includeIf "gitdir:~/work/acme/"]
+	path = ~/.config/git/acme.gitconfig

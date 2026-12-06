@@ -1,0 +1,118 @@
+# Releases the dots program (the Go module in dot/) from tags named dot/vX.Y.Z.
+#
+# goreleaser OSS can't strip a tag prefix (monorepo.tag_prefix is Pro-only), and
+# it wants the current tag to be plain semver. So the release job in
+# .github/workflows/dot.yml does this, and nothing else needs to know:
+#
+#   1. For the pushed tag dot/v1.2.3 it makes a local, never-pushed tag v1.2.3
+#      on the same commit and runs goreleaser with GORELEASER_CURRENT_TAG=v1.2.3
+#      and GORELEASER_PREVIOUS_TAG=<the previous dot/v* tag>. {{ .Version }} is
+#      then 1.2.3 everywhere.
+#   2. goreleaser's own GitHub release is disabled, because it would name the
+#      release (and create a remote tag) v1.2.3. The job creates the release on
+#      the real dot/v1.2.3 tag with `gh release create` from dist/.
+#   3. The formula and PKGBUILD point at that release through url_template.
+#
+# Local proof without publishing: see "Releasing" in dot/README.md.
+version: 2
+project_name: dots
+
+builds:
+  - id: dots
+    dir: dot
+    main: ./cmd/dots
+    binary: dots
+    env:
+      - CGO_ENABLED=0
+    goos: [darwin, linux]
+    goarch: [amd64, arm64]
+    flags: [-trimpath]
+    ldflags:
+      - -s -w -X main.version={{ .Version }}
+    mod_timestamp: "{{ .CommitTimestamp }}"
+
+archives:
+  - id: dots
+    formats: [tar.gz]
+    name_template: "dots_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+    builds_info:
+      mtime: "{{ .CommitDate }}"
+    files:
+      - src: dot/README.md
+        strip_parent: true
+        info:
+          mtime: "{{ .CommitDate }}"
+
+checksum:
+  name_template: checksums.txt
+  algorithm: sha256
+
+# minisign signature of checksums.txt -> checksums.txt.minisig. The archives
+# are covered through their sha256 lines. MINISIGN_KEY_FILE is a path the
+# release job writes from the MINISIGN_KEY secret; the key's password comes
+# from MINISIGN_PASSWORD on stdin.
+signs:
+  - id: minisign
+    artifacts: checksum
+    cmd: minisign
+    signature: "${artifact}.minisig"
+    stdin: "{{ .Env.MINISIGN_PASSWORD }}"
+    args:
+      - -S
+      - -s
+      - "{{ .Env.MINISIGN_KEY_FILE }}"
+      - -m
+      - "${artifact}"
+      - -x
+      - "${signature}"
+      - -t
+      - "dots {{ .Version }} checksums.txt"
+
+release:
+  disable: true
+
+changelog:
+  use: git
+  sort: asc
+  filters:
+    # Commits whose subject starts with the dot/ area, e.g. "dot: ...",
+    # "dots: ..." or "dot/internal/apply: ...", not "dotfiles-private hooks: ...".
+    include:
+      - '^dots?\b'
+
+# The program is dots, not dot: graphviz owns a `dot` binary. See "The name"
+# in dot/README.md.
+brews:
+  - name: dots
+    repository:
+      owner: grindlemire
+      name: homebrew-tap
+      branch: main
+      token: "{{ .Env.HOMEBREW_TAP_TOKEN }}"
+    directory: Formula
+    url_template: "https://github.com/grindlemire/dotfiles/releases/download/dot%2Fv{{ .Version }}/{{ .ArtifactName }}"
+    commit_msg_template: "dots {{ .Version }}"
+    homepage: "https://github.com/grindlemire/dotfiles/tree/main/dot"
+    description: "Set up and maintain a machine from public and private dotfiles repos"
+    skip_upload: auto
+    install: |
+      bin.install "dots"
+    test: |
+      assert_match version.to_s, shell_output("#{bin}/dots version")
+
+aurs:
+  - name: dots-bin
+    homepage: "https://github.com/grindlemire/dotfiles/tree/main/dot"
+    description: "Set up and maintain a machine from public and private dotfiles repos"
+    # No license file in the repo yet; change this when one is added.
+    license: custom
+    provides: [dots]
+    conflicts: [dots]
+    git_url: "ssh://aur@aur.archlinux.org/dots-bin.git"
+    private_key: "{{ .Env.AUR_KEY }}"
+    url_template: "https://github.com/grindlemire/dotfiles/releases/download/dot%2Fv{{ .Version }}/{{ .ArtifactName }}"
+    commit_msg_template: "dots {{ .Version }}"
+    skip_upload: auto
+    package: |
+      install -Dm755 "./dots" "${pkgdir}/usr/bin/dots"
+      install -Dm644 "./README.md" "${pkgdir}/usr/share/doc/dots/README.md"
