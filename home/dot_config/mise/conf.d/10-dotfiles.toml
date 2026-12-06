@@ -10,6 +10,12 @@
 # (home/.chezmoidata/packages.yaml). Private tools go in the private repo's
 # conf.d/50-private.toml. Omarchy owns ~/.config/mise/config.toml.
 
+[settings.go]
+# Leave GOBIN alone so `go install` uses ~/go/bin (set in 00-env.zsh), not
+# the active Go version's bin folder, which isn't on PATH and goes away on a
+# Go upgrade.
+set_gobin = false
+
 [tools]
 # runtimes
 node = "22"
