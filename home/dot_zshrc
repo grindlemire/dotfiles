@@ -1,0 +1,22 @@
+# Loads the shell config split by topic in ~/.config/zsh, in name order, then
+# the private repo's private.zsh and this machine's untracked local.zsh. Each
+# file checks for the tools it needs, so this works on a bare machine too.
+
+# The public dotfiles repo: found through this file's symlink, else ~/dotfiles.
+DOTFILES=${${(%):-%x}:A:h:h}
+[[ -d $DOTFILES/home && -d $DOTFILES/scripts ]] || DOTFILES=$HOME/dotfiles
+
+# Sourced at top level, not inside a function: a typeset in a topic file
+# (typeset -U path) would otherwise only last until the function returned.
+for _dot_zsh in ~/.config/zsh/*.zsh(N); do
+    [[ ${_dot_zsh:t} == (private|local).zsh ]] || source "$_dot_zsh"
+done
+for _dot_zsh in ~/.config/zsh/{private,local}.zsh; do
+    [[ -r $_dot_zsh ]] && source "$_dot_zsh"
+done
+unset _dot_zsh
+
+# One line when the dotfiles are behind; reads local state only, no network.
+if (( $+commands[dots] )); then
+    dots behind --quiet
+fi

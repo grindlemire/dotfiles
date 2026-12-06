@@ -1,0 +1,3 @@
+{{- /* Target of a skill link: skills/<name> in this repo, where <name> is the
+       name of the symlink_<name>.tmpl entry being rendered. */ -}}
+{{ .chezmoi.workingTree }}/skills/{{ .chezmoi.sourceFile | base | trimPrefix "symlink_" | trimSuffix ".tmpl" }}

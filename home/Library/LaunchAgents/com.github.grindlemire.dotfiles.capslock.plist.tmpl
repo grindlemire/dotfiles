@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Maps Caps Lock to Escape at every login (hidutil's mapping lasts until
+     reboot), only when Caps Lock has no mapping yet, keeping any other key
+     mappings (Caps Lock 0x700000039 = 30064771129, Escape 0x700000029 =
+     30064771113; hidutil prints decimal). A template so chezmoi writes a
+     real file: launchd may skip a symlinked plist. -->
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>com.github.grindlemire.dotfiles.capslock</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>/bin/sh</string>
+		<string>-c</string>
+		<string>m=$(/usr/bin/hidutil property --get UserKeyMapping 2>/dev/null)
+case "$m" in *"MappingSrc = 30064771129;"*) exit 0 ;; esac
+p=$(printf '%s\n' "$m" | /usr/bin/awk -F' = ' '/MappingSrc/ { s = $2; sub(/;.*/, "", s) } /MappingDst/ { d = $2; sub(/;.*/, "", d) } /}/ { if (s != "") if (d != "") printf "{\"HIDKeyboardModifierMappingSrc\":%s,\"HIDKeyboardModifierMappingDst\":%s},", s, d; s = ""; d = "" }')
+exec /usr/bin/hidutil property --set "{\"UserKeyMapping\":[$p{\"HIDKeyboardModifierMappingSrc\":30064771129,\"HIDKeyboardModifierMappingDst\":30064771113}]}"</string>
+	</array>
+	<key>RunAtLoad</key>
+	<true/>
+</dict>
+</plist>

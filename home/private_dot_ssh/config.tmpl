@@ -1,0 +1,17 @@
+Include ~/.ssh/config.d/*.conf
+{{- if eq .chezmoi.os "darwin" }}
+# colima adds this line itself when it's missing; having it here keeps colima
+# from editing this file.
+Include {{ .chezmoi.homeDir }}/.colima/ssh_config
+{{- end }}
+
+# Written by chezmoi from home/private_dot_ssh/config.tmpl. Hosts go in
+# ~/.ssh/config.d/*.conf (private ones come from the private repo).
+# Keys come from the agent at SSH_AUTH_SOCK (~/.config/zsh/05-ssh-agent.zsh).
+{{- if eq .chezmoi.os "darwin" }}
+
+Host *
+  IgnoreUnknown UseKeychain
+  AddKeysToAgent yes
+  UseKeychain yes
+{{- end }}

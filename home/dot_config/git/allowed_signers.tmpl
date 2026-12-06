@@ -1,0 +1,5 @@
+{{- /* Lets git verify signatures made with this machine's signing key. */ -}}
+{{- $key := .signing_key | trim | trimPrefix "key::" -}}
+{{- if and (eq .profile "full") (regexMatch "^(ssh-|ecdsa-|sk-)" $key) -}}
+{{ .email }} {{ $key }}
+{{ end -}}

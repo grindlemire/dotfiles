@@ -1,0 +1,21 @@
+{{- if and (ne .profile "corp") .skills.disabled -}}
+#!/usr/bin/env bash
+# Removes the links to skills listed under skills.disabled in
+# home/.chezmoidata/skills.yaml. Only a symlink that resolves to that skill
+# in this repo is removed; a same-named skill installed another way stays.
+# Re-runs when the list changes: {{ .skills.disabled | toJson | sha256sum }}
+set -euo pipefail
+
+repo={{ .chezmoi.workingTree | squote }}
+for name in {{ range .skills.disabled }}{{ . | squote }} {{ end }}; do
+  want="$(cd "$repo/skills/$name" 2>/dev/null && pwd -P)" || continue
+  for dir in .claude/skills .agents/skills .claude-test/skills .codex-test/skills; do
+    link="$HOME/$dir/$name"
+    [ -L "$link" ] || continue
+    if [ "$(cd "$link" 2>/dev/null && pwd -P)" = "$want" ]; then
+      rm "$link"
+      echo "skills: unlinked disabled skill $link"
+    fi
+  done
+done
+{{ end -}}

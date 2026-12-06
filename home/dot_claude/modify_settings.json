@@ -1,0 +1,70 @@
+{{- /* chezmoi:modify-template */ -}}
+{{- /*
+  Sets only the public keys of ~/.claude/settings.json and leaves every other
+  key alone: the ones Claude Code writes itself (model, effort, theme, ...),
+  hooks (the private repo sets those), and autoMode. Lists are merged: a
+  missing entry is added, nothing is removed, so rules added in Claude stay.
+  To drop a rule from every machine, remove it here and from each
+  settings.json by hand.
+*/ -}}
+{{- $s := dict -}}
+{{- if .chezmoi.stdin | trim -}}
+{{-   $s = fromJson .chezmoi.stdin -}}
+{{- end -}}
+
+{{- $s = setValueAtPath "statusLine" (dict "type" "command" "command" "bash ~/.claude/statusline.sh") $s -}}
+{{- $s = setValueAtPath "attribution" (dict "commit" "" "pr" "") $s -}}
+
+{{- /* list path -> entries to make sure are present */ -}}
+{{- $lists := dict -}}
+{{- $_ := set $lists "permissions.allow" (list
+      "Read" "Edit" "Glob" "Grep" "WebFetch" "WebSearch"
+      "Bash(go build *)" "Bash(go test *)" "Bash(go run *)" "Bash(go vet *)" "Bash(go mod *)" "Bash(go install *)"
+      "Bash(git add *)" "Bash(git status*)" "Bash(git diff*)" "Bash(git log*)" "Bash(git branch*)"
+      "Bash(git checkout *)" "Bash(git switch *)" "Bash(git stash*)" "Bash(git show *)" "Bash(git merge *)"
+      "Bash(git rebase *)" "Bash(git fetch*)" "Bash(git rev-parse *)" "Bash(git remote -v*)"
+      "Bash(gs worktree remove *)" "Bash(gh *)"
+      "Bash(ls *)" "Bash(ls)" "Bash(pwd)" "Bash(which *)" "Bash(echo *)" "Bash(cat *)" "Bash(head *)"
+      "Bash(tail *)" "Bash(wc *)" "Bash(sort *)" "Bash(mkdir *)" "Bash(tui *)" "Bash(make *)" "Bash(make)"
+      "Bash(grep *)" "Bash(find *)" "Bash(touch *)" "Bash(cp *)" "Bash(mv *)" "Bash(diff *)"
+      "Bash(sed *)" "Bash(awk *)" "Bash(jq *)" "Bash(scratch-rm *)") -}}
+{{- $_ := set $lists "permissions.deny" (list
+      "Bash(rm -rf *)" "Bash(rm -r *)" "Bash(rm -f *)"
+      "Bash(git push --force*)" "Bash(git push -f*)" "Bash(git reset --hard*)" "Bash(git clean -f*)"
+      "Bash(git -c commit.gpgsign=false*)" "Bash(gs worktree remove *--force*)") -}}
+{{- $_ := set $lists "sandbox.network.allowedDomains" (list
+      "api.github.com" "github.com" "*.github.com" "gitstack.sh" "*.gitstack.sh") -}}
+{{- $_ := set $lists "sandbox.excludedCommands" (list "gs worktree remove *") -}}
+{{- /* the fixed SSH agent socket (~/.config/zsh/05-ssh-agent.zsh), so git can sign in the sandbox */ -}}
+{{- if eq .chezmoi.os "darwin" -}}
+{{-   $_ := set $lists "sandbox.network.allowUnixSockets" (list (joinPath .chezmoi.homeDir "Library/Group Containers/2BUA8C4S2C.com.1password/t/agent.sock")) -}}
+{{- else -}}
+{{-   $runtime := env "XDG_RUNTIME_DIR" | default (printf "/run/user/%s" .chezmoi.uid) -}}
+{{-   $_ := set $lists "sandbox.network.allowUnixSockets" (list (joinPath $runtime "ssh-agent.socket")) -}}
+{{- end -}}
+
+{{- range $path, $want := $lists -}}
+{{-   $have := list -}}
+{{-   $node := $s -}}
+{{-   range $i, $key := splitList "." $path -}}
+{{-     if and (kindIs "map" $node) (hasKey $node $key) -}}{{- $node = index $node $key -}}{{- else -}}{{- $node = list -}}{{- end -}}
+{{-   end -}}
+{{-   if kindIs "slice" $node -}}{{- $have = $node -}}{{- end -}}
+{{-   range $want -}}
+{{-     if not (has . $have) -}}{{- $have = append $have . -}}{{- end -}}
+{{-   end -}}
+{{-   $s = setValueAtPath $path $have $s -}}
+{{- end -}}
+
+{{- $s = setValueAtPath "sandbox.enabled" true $s -}}
+{{- $s = setValueAtPath "sandbox.autoAllowBashIfSandboxed" true $s -}}
+{{- $s = setValueAtPath "sandbox.network.allowLocalBinding" true $s -}}
+
+{{- range .claude.plugins -}}
+{{-   $plugins := dict -}}
+{{-   if hasKey $s "enabledPlugins" -}}{{- $plugins = $s.enabledPlugins -}}{{- end -}}
+{{-   $_ := set $plugins .id .enabled -}}
+{{-   $s = set $s "enabledPlugins" $plugins -}}
+{{- end -}}
+
+{{- toPrettyJson $s }}

@@ -1,0 +1,28 @@
+{{- /*
+  Asked once per machine. dots passes the answers as --promptBool gui=<v> and
+  --promptString profile=<v>,signing_key=<v>,...; chezmoi matches those flags
+  on the prompt text, so each prompt text is exactly its data key.
+    gui          does this machine have a desktop for GUI apps
+    profile      full or corp
+    signing_key  SSH public key for git signing, blank to skip
+    name, email  git identity
+*/ -}}
+{{- $gui := promptBoolOnce . "gui" "gui" -}}
+{{- $profile := promptStringOnce . "profile" "profile" "full" -}}
+{{- $signingKey := promptStringOnce . "signing_key" "signing_key" "" -}}
+{{- $name := promptStringOnce . "name" "name" "grindlemire" -}}
+{{- $email := promptStringOnce . "email" "email" "grindlemire@gmail.com" -}}
+{{- $omarchy := false -}}
+{{- if and (eq .chezmoi.os "linux") (stat (joinPath .chezmoi.homeDir ".local/share/omarchy")) -}}
+{{-   $omarchy = true -}}
+{{- end -}}
+sourceDir = {{ .chezmoi.workingTree | quote }}
+mode = "symlink"
+
+[data]
+  gui = {{ $gui }}
+  omarchy = {{ $omarchy }}
+  profile = {{ $profile | quote }}
+  signing_key = {{ $signingKey | quote }}
+  name = {{ $name | quote }}
+  email = {{ $email | quote }}

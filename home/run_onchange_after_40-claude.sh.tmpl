@@ -1,0 +1,114 @@
+{{- if ne .profile "corp" -}}
+{{- $pending := joinPath (env "XDG_CACHE_HOME" | default (joinPath .chezmoi.homeDir ".cache")) "dots" "pending" "claude" -}}
+#!/usr/bin/env bash
+# Adds the Claude Code marketplaces, plugins and user MCP servers listed in
+# home/.chezmoidata/claude.yaml that are missing, plus the trial plugin in
+# the tc/tcx test sandboxes. Never removes or changes an existing one. Lists
+# what it would add and asks once, unless DOT_YES=1; without a terminal to
+# ask on, it says so and skips.
+# Re-runs when the list changes: {{ .claude | toJson | sha256sum }}
+# and after a run that skipped (the time of its marker): {{ with stat $pending }}{{ .modTime }}{{ end }}
+set -uo pipefail
+
+# A skip touches this marker; its time is rendered into this script, so the
+# script's content changes and the next dots apply runs it again. Adding, or
+# answering no, removes it.
+pending={{ $pending | squote }}
+mark_pending() { mkdir -p "$(dirname "$pending")" && touch "$pending"; }
+clear_pending() { if [ -e "$pending" ]; then rm -- "$pending"; fi; }
+
+ask() {
+  [ "${DOT_YES:-}" = 1 ] && return 0
+  if [ ! -t 0 ]; then
+    mark_pending
+    echo "claude: not adding without a terminal to ask on; the next dots apply asks again (DOT_YES=1 allows it)"
+    return 1
+  fi
+  local reply
+  read -r -p "$1 [y/N] " reply
+  [[ $reply == [yY]* ]] && return 0
+  clear_pending
+  echo "claude: skipped; to add them later, run the commands listed above"
+  return 1
+}
+
+if ! command -v claude >/dev/null 2>&1; then
+  echo "claude: Claude Code isn't installed; skipping plugins and MCP servers"
+  exit 0
+fi
+
+# What is missing: a description and a command for each.
+todo=() cmds=()
+want() { todo+=("$1"); cmds+=("$2"); }
+
+# Marketplaces and plugins already there, as JSON (no jq needed: grep for
+# the exact quoted name).
+have_markets="$(claude plugin marketplace list --json 2>/dev/null)"
+have_plugins="$(claude plugin list --json 2>/dev/null)"
+
+{{ range .claude.marketplaces -}}
+if ! grep -qF '"name": {{ .name | toJson }}' <<<"$have_markets"; then
+  want {{ printf "marketplace %s (%s)" .name .source | replace "'" "'\\''" | printf "'%s'" }} {{ printf "claude plugin marketplace add %s" (.source | squote) | replace "'" "'\\''" | printf "'%s'" }}
+fi
+{{ end -}}
+
+{{ range .claude.plugins -}}
+{{- if .enabled -}}
+if ! grep -qF '"id": {{ .id | toJson }}' <<<"$have_plugins"; then
+  want {{ printf "plugin %s" .id | replace "'" "'\\''" | printf "'%s'" }} {{ printf "claude plugin install --scope user %s" (.id | squote) | replace "'" "'\\''" | printf "'%s'" }}
+fi
+{{ end -}}
+{{- end -}}
+
+# `claude mcp add` refuses a name that already exists, so a server you set up
+# by hand is never replaced; the check keeps it off the list.
+have_mcp() {
+  if command -v jq >/dev/null 2>&1 && [ -f "$HOME/.claude.json" ]; then
+    jq -e --arg n "$1" '.mcpServers[$n]' "$HOME/.claude.json" >/dev/null 2>&1
+  else
+    claude mcp get "$1" >/dev/null 2>&1
+  fi
+}
+{{ range .claude.mcp -}}
+{{- $run := "" -}}
+{{- if hasKey . "secrets" }}{{ $run = printf "dots sec run %s -- " (.secrets | squote) }}{{ end -}}
+{{- $run = printf "%s%s" $run (.command | squote) -}}
+{{- range .args }}{{ $run = printf "%s %s" $run (. | replace "{uid}" $.chezmoi.uid | squote) }}{{ end -}}
+if ! have_mcp {{ .name | squote }}; then
+  want {{ printf "MCP server %s: %s" .name $run | replace "'" "'\\''" | printf "'%s'" }} {{ printf "claude mcp add --scope user %s -- %s" (.name | squote) $run | replace "'" "'\\''" | printf "'%s'" }}
+fi
+{{ end -}}
+
+{{- with .claude.trial }}
+# Trial plugin, only in the test sandboxes (tc and tcx).
+if ! CLAUDE_CONFIG_DIR="$HOME/.claude-test" claude plugin list 2>/dev/null | grep -qF {{ .plugin | squote }}; then
+  want {{ printf "trial plugin %s from %s, into ~/.claude-test" .plugin .marketplace | replace "'" "'\\''" | printf "'%s'" }} {{ printf "CLAUDE_CONFIG_DIR=\"$HOME/.claude-test\" claude plugin marketplace add %s && CLAUDE_CONFIG_DIR=\"$HOME/.claude-test\" claude plugin install %s" (.marketplace | squote) (.plugin | squote) | replace "'" "'\\''" | printf "'%s'" }}
+fi
+if command -v codex >/dev/null 2>&1 &&
+  ! CODEX_HOME="$HOME/.codex-test" codex plugin list 2>/dev/null | grep -qF {{ .plugin | squote }}; then
+  want {{ printf "trial plugin %s from %s, into ~/.codex-test" .plugin .marketplace | replace "'" "'\\''" | printf "'%s'" }} {{ printf "CODEX_HOME=\"$HOME/.codex-test\" codex plugin marketplace add %s && CODEX_HOME=\"$HOME/.codex-test\" codex plugin add %s" (.marketplace | squote) (.plugin | squote) | replace "'" "'\\''" | printf "'%s'" }}
+fi
+{{- end }}
+
+if [ ${#todo[@]} -eq 0 ]; then
+  clear_pending
+  exit 0
+fi
+echo "claude: missing from Claude Code (third-party sources included):"
+for i in "${!todo[@]}"; do
+  printf '  %s\n    %s\n' "${todo[$i]}" "${cmds[$i]}"
+done
+ask "Add these ${#todo[@]}?" || exit 0
+failed=0
+for i in "${!todo[@]}"; do
+  echo "claude: adding ${todo[$i]}"
+  bash -c "${cmds[$i]}" >/dev/null || { echo "claude: couldn't add ${todo[$i]}"; failed=1; }
+done
+if [ $failed = 1 ]; then
+  mark_pending
+  echo "claude: the next dots apply tries the failed ones again"
+else
+  clear_pending
+fi
+exit 0
+{{ end -}}

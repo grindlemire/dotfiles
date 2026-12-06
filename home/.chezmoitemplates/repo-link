@@ -1,0 +1,3 @@
+{{- /* Usage: {{ template "repo-link" (list . "path/in/repo") }}: an absolute
+       path into this repo, for symlink_ entries to content outside home/. */ -}}
+{{ (index . 0).chezmoi.workingTree }}/{{ index . 1 }}

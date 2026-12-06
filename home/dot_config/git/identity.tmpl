@@ -1,0 +1,24 @@
+{{- /* Full profile only: corp laptops get their identity from the company. */ -}}
+{{- if eq .profile "full" -}}
+{{- $key := .signing_key | trim -}}
+{{- if regexMatch "^(ssh-|ecdsa-|sk-)" $key }}{{ $key = printf "key::%s" $key }}{{ end -}}
+# Written by chezmoi from home/dot_config/git/identity.tmpl; edit that, not this.
+[user]
+	name = {{ .name }}
+	email = {{ .email }}
+{{- if $key }}
+	signingkey = {{ $key }}
+[gpg]
+	format = ssh
+[gpg "ssh"]
+	allowedSignersFile = ~/.config/git/allowed_signers
+{{- $opSign := "/Applications/1Password.app/Contents/MacOS/op-ssh-sign" }}
+{{- if and (eq .chezmoi.os "darwin") (stat $opSign) }}
+	program = {{ $opSign }}
+{{- end }}
+[commit]
+	gpgsign = true
+[tag]
+	gpgsign = true
+{{- end }}
+{{ end -}}

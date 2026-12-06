@@ -1,0 +1,111 @@
+{{- if ne .profile "corp" -}}
+{{- $pending := joinPath (env "XDG_CACHE_HOME" | default (joinPath .chezmoi.homeDir ".cache")) "dots" "pending" "packages" -}}
+#!/usr/bin/env bash
+# Installs the system packages from home/.chezmoidata/packages.yaml that are
+# missing. Never upgrades or removes anything. Asks first unless DOT_YES=1;
+# without a terminal to ask on, it lists what's missing and skips.
+# Re-runs when the package lists change: {{ .packages | toJson | sha256sum }}
+# and after a run that skipped (the time of its marker): {{ with stat $pending }}{{ .modTime }}{{ end }}
+# DOTS_SKIP_TOOLS=1 skips the installs (tests); its value, rendered here, makes
+# the next run without it install: {{ env "DOTS_SKIP_TOOLS" | quote }}
+set -euo pipefail
+
+if [ "${DOTS_SKIP_TOOLS:-}" = 1 ]; then
+  echo "packages: DOTS_SKIP_TOOLS=1, skipping package installs"
+  exit 0
+fi
+
+# A run that couldn't install (no terminal to ask on, no Homebrew, updates
+# pending, an install failed) touches this marker; its time is rendered into
+# this script, so the script's content changes and the next dots apply runs it
+# again. A run that finishes (installing, or told no) removes it.
+pending={{ $pending | squote }}
+deferred=0
+on_exit() {
+  local rc=$?
+  if [ $deferred = 1 ] || [ $rc != 0 ]; then
+    mkdir -p "$(dirname "$pending")" && touch "$pending"
+  elif [ -e "$pending" ]; then
+    rm -- "$pending"
+  fi
+}
+trap on_exit EXIT
+
+ask() {
+  [ "${DOT_YES:-}" = 1 ] && return 0
+  if [ ! -t 0 ]; then
+    deferred=1
+    echo "packages: not installing without a terminal to ask on; the next dots apply asks again (DOT_YES=1 allows it)"
+    return 1
+  fi
+  local reply
+  read -r -p "$1 [y/N] " reply
+  [[ $reply == [yY]* ]]
+}
+
+{{ if eq .chezmoi.os "darwin" -}}
+if ! command -v brew >/dev/null 2>&1; then
+  deferred=1
+  echo "packages: Homebrew isn't installed; skipping until it is (see https://brew.sh)"
+  exit 0
+fi
+
+taps=({{ range .packages.brew.taps }}{{ . | squote }} {{ end }})
+formulae=({{ range .packages.brew.formulae }}{{ . | squote }} {{ end }})
+casks=({{ if .gui }}{{ range .packages.brew.casks }}{{ . | squote }} {{ end }}{{ end }})
+
+have_taps=" $(brew tap | tr '\n' ' ') "
+have_formulae=" $(brew list --formula -1 | tr '\n' ' ') "
+have_casks=" $(brew list --cask -1 | tr '\n' ' ') "
+
+missing_taps=() missing_formulae=() missing_casks=()
+for t in ${taps[@]+"${taps[@]}"}; do [[ $have_taps == *" $t "* ]] || missing_taps+=("$t"); done
+for f in ${formulae[@]+"${formulae[@]}"}; do [[ $have_formulae == *" ${f##*/} "* ]] || missing_formulae+=("$f"); done
+for c in ${casks[@]+"${casks[@]}"}; do [[ $have_casks == *" ${c##*/} "* ]] || missing_casks+=("$c"); done
+
+if [ ${#missing_taps[@]} -gt 0 ] && ask "brew tap: ${missing_taps[*]}?"; then
+  for t in "${missing_taps[@]}"; do brew tap "$t"; done
+fi
+if [ ${#missing_formulae[@]} -gt 0 ] && ask "brew install: ${missing_formulae[*]}?"; then
+  brew install "${missing_formulae[@]}"
+fi
+# A cask whose app is already in /Applications (installed by hand) makes brew
+# stop with an error and leave the app alone; the rest still install.
+if [ ${#missing_casks[@]} -gt 0 ] && ask "brew install --cask: ${missing_casks[*]}?"; then
+  for c in "${missing_casks[@]}"; do
+    brew install --cask "$c" || echo "packages: $c not installed (see above); continuing"
+  done
+fi
+
+{{- else if eq .chezmoi.os "linux" }}
+if command -v pacman >/dev/null 2>&1; then
+  pkgs=({{ range .packages.pacman.always }}{{ . | squote }} {{ end }}{{ if not .omarchy }}{{ range .packages.pacman.base }}{{ . | squote }} {{ end }}{{ end }})
+  missing=()
+  for p in "${pkgs[@]}"; do pacman -Qq "$p" >/dev/null 2>&1 || missing+=("$p"); done
+  [ ${#missing[@]} -eq 0 ] && exit 0
+  # Installing on top of an out-of-date system is a partial upgrade on Arch.
+  updates="$({ pacman -Qu 2>/dev/null || true; } | wc -l)"
+  if [ "$updates" -gt 0 ]; then
+    deferred=1
+    echo "packages: $updates updates pending; run 'sudo pacman -Syu', then dots apply, to install: ${missing[*]}"
+    exit 0
+  fi
+  if ask "pacman -S: ${missing[*]}?"; then
+    sudo pacman -S --needed --noconfirm "${missing[@]}"
+  fi
+elif command -v apt-get >/dev/null 2>&1; then
+  pkgs=({{ range .packages.apt }}{{ . | squote }} {{ end }})
+  missing=()
+  for p in "${pkgs[@]}"; do
+    dpkg-query -W -f='${Status}' "$p" 2>/dev/null | grep -q 'install ok installed' || missing+=("$p")
+  done
+  [ ${#missing[@]} -eq 0 ] && exit 0
+  if ask "apt-get install: ${missing[*]}?"; then
+    sudo apt-get update
+    sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends "${missing[@]}"
+  fi
+else
+  echo "packages: no pacman or apt-get here; skipping"
+fi
+{{- end }}
+{{ end -}}

@@ -1,0 +1,37 @@
+{{- /* Targets this machine doesn't get. Patterns are target paths relative
+       to $HOME. Scripts (run_*) skip themselves by rendering empty. */ -}}
+
+{{- if ne .chezmoi.os "darwin" }}
+# macOS only. On Linux, Omarchy owns Ghostty's config (it loads the theme).
+.config/ghostty
+Library
+{{- end }}
+
+{{- if not .gui }}
+# desktop only
+.config/ghostty
+Library
+{{- end }}
+
+{{- if eq .profile "corp" }}
+# corp: shell and git behaviour only (dots links those files itself)
+.config/git/identity
+.config/git/allowed_signers
+.config/mise
+.config/writing
+.config/redline
+.config/ghostty
+.ssh
+.claude
+.claude-test
+.agents
+.codex-test
+Library
+{{- end }}
+
+{{- range .skills.disabled }}
+.claude/skills/{{ . }}
+.agents/skills/{{ . }}
+.claude-test/skills/{{ . }}
+.codex-test/skills/{{ . }}
+{{- end }}

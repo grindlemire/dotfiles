@@ -1,0 +1,8 @@
+# Skills in skills/ are linked into ~/.claude/skills and ~/.agents/skills by
+# the symlink_<name>.tmpl entries in home/dot_claude/skills and
+# home/dot_agents/skills (every entry has the same content).
+skills:
+  # Skills to keep in the repo but not install. A listed skill's entries are
+  # ignored, and a link to it that points into this repo is removed on the
+  # next apply. Delete the line to install it again.
+  disabled: []

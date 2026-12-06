@@ -1,0 +1,1 @@
+# Keeps ~/.ssh/config.d in place (mode 0700). Host files here end in .conf.

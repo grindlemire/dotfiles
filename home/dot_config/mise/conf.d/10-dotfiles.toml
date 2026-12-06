@@ -1,0 +1,98 @@
+# Every dev tool, installed by mise on every full machine (`dots update` runs
+# `mise install`; `dots upgrade` moves the "latest" ones forward).
+#
+# Runtimes follow a major or minor line; CLIs follow latest. Pin an exact
+# version only with a comment saying why. Projects pin their own versions in
+# their own mise.toml. Backends: aqua first, then github:, npm:, go:, pipx:.
+# Check a new name with `mise registry <tool>` or `mise ls-remote <backend:tool>`.
+#
+# brew and pacman only install GUI apps, services and native libraries
+# (home/.chezmoidata/packages.yaml). Private tools go in the private repo's
+# conf.d/50-private.toml. Omarchy owns ~/.config/mise/config.toml.
+
+[tools]
+# runtimes
+node = "22"
+go = "1.27"
+rust = "stable"
+python = "3.12"
+bun = "1"
+zig = "0.17"
+
+# Python tooling (uv also runs the pipx: tools below)
+"aqua:astral-sh/uv" = "latest"
+
+# shell and git
+"aqua:junegunn/fzf" = "latest"
+"aqua:sharkdp/fd" = "latest"
+"aqua:BurntSushi/ripgrep" = "latest"
+"aqua:jqlang/jq" = "latest"
+"aqua:cli/cli" = "latest"
+"aqua:jesseduffield/lazygit" = "latest"
+"aqua:neovim/neovim" = "latest"
+"pipx:git-filter-repo" = "latest"
+"pipx:httpie" = "latest"
+"aqua:charmbracelet/vhs" = "latest"
+# GitStack's gs. The release also carries gsadmin and .deb files, so name the
+# archive that holds gs.
+"github:alethi-dev/gitstack-releases" = { version = "latest", asset_pattern = "gitstack_{{ version }}_{{ os(macos='darwin') }}_{{ arch(x64='amd64') }}.tar.gz" }
+# go-tui's tui command
+"github:grindlemire/go-tui" = "latest"
+
+# secrets and signing
+"aqua:FiloSottile/age" = "latest"
+"aqua:getsops/sops" = "latest"
+"aqua:jedisct1/minisign" = "latest"
+"aqua:FiloSottile/mkcert" = "latest"
+"npm:@bitwarden/cli" = "latest"
+# 1Password's op: on macOS it comes from the 1password-cli cask, which the
+# desktop app's Touch ID unlock expects. (aqua's entry can't list versions,
+# so this uses the registry default.)
+"1password" = { version = "latest", os = ["linux"] }
+
+# Go development
+"aqua:golangci/golangci-lint" = "latest"
+"aqua:go-delve/delve" = "latest"
+"aqua:dominikh/go-tools/staticcheck" = "latest"
+"aqua:mvdan/gofumpt" = "latest"
+"aqua:goreleaser/goreleaser" = "latest"
+"aqua:sqlc-dev/sqlc" = "latest"
+"aqua:magefile/mage" = "latest"
+"aqua:a-h/templ" = "latest"
+"aqua:air-verse/air" = "latest"
+"aqua:kyoh86/richgo" = "latest"
+"aqua:mfridman/tparse" = "latest"
+"aqua:danvergara/dblab" = "latest"
+"go:golang.org/x/tools/gopls" = "latest"
+"go:golang.org/x/tools/cmd/deadcode" = "latest"
+"go:golang.org/x/pkgsite/cmd/pkgsite" = "latest"
+"go:github.com/bokwoon95/wgo" = "latest"
+"go:github.com/wailsapp/wails/v2/cmd/wails" = "latest"
+# the native helper for the tabstack browser extension
+"go:github.com/grindlemire/tabstack/cmd/tabstack" = "latest"
+
+# infrastructure and deploys
+"aqua:opentofu/opentofu" = "latest"
+"aqua:GoogleCloudPlatform/cloud-sql-proxy" = "latest"
+"github:railwayapp/cli" = "latest"
+"aqua:stripe/stripe-cli" = "latest"
+"npm:vercel" = "latest"
+"npm:@posthog/cli" = "latest"
+"npm:@tigrisdata/cli" = "latest"
+"pipx:azure-cli" = "latest"
+
+# AI coding CLIs
+"aqua:openai/codex" = "latest"
+"npm:@google/gemini-cli" = "latest"
+"aqua:anomalyco/opencode" = "latest"
+
+# web recon and security testing
+"aqua:projectdiscovery/httpx" = "latest"
+"aqua:projectdiscovery/katana" = "latest"
+"aqua:projectdiscovery/naabu" = "latest"
+"aqua:projectdiscovery/nuclei" = "latest"
+"aqua:projectdiscovery/subfinder" = "latest"
+"github:s0rg/crawley" = "latest"
+
+# iOS simulator automation (macOS only)
+"github:cameroncooke/AXe" = { version = "latest", os = ["macos"] }

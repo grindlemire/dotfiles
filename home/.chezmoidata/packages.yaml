@@ -1,0 +1,71 @@
+# System packages, installed by run_onchange_after_10-packages.sh when
+# missing (never removed). Only GUI apps, system services, native libraries
+# and the basics a shell needs live here: every dev CLI goes in
+# dot_config/mise/conf.d/10-dotfiles.toml instead.
+packages:
+  # macOS (Homebrew)
+  brew:
+    taps: []
+    formulae:
+      # container runtime and docker CLI plugins
+      - colima
+      - docker
+      - docker-buildx
+      - docker-compose
+      # databases and native libraries that builds link against
+      - postgresql@15
+      - libpq
+      - libxmlsec1
+      - proj
+      - glslang
+      - imagemagick
+      - graphviz
+      - pkgconf
+      - cmake
+      - meson
+      - go-md2man
+      - pngquant
+      - sphinx-doc
+      - cocoapods
+      - stockfish
+      - tree
+      - wget
+    # GUI apps, only when gui = true
+    casks:
+      - 1password
+      - 1password-cli
+      - ghostty
+      - cmux
+      - t3-code
+      - warp
+      - podman-desktop
+      - godot
+      - blackhole-2ch
+      - gcloud-cli
+
+  # Arch Linux. Omarchy already ships the base list, so it's skipped there.
+  pacman:
+    base:
+      - base-devel
+      - git
+      - curl
+      - unzip
+      - openssh
+      - docker
+      - docker-compose
+      - docker-buildx
+    always:
+      - zsh
+      - postgresql-libs
+      - libpcap
+      - tree
+      - wget
+
+  # Debian and Ubuntu (headless boxes): enough to run the shell and mise
+  apt:
+    - git
+    - zsh
+    - curl
+    - ca-certificates
+    - unzip
+    - build-essential

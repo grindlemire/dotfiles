@@ -1,0 +1,13 @@
+# git behaviour, the same on every machine (including corp laptops). Identity
+# and signing come from the includes below; git skips an include whose file
+# is missing. ~/.gitconfig is left to tools that write there (gs, gh, gcloud)
+# and wins over this file.
+[pull]
+	rebase = false
+
+# name, email and signing (written by chezmoi on full machines)
+[include]
+	path = ~/.config/git/identity
+# anything private, such as a work identity per folder (the private repo)
+[include]
+	path = ~/.config/git/private.gitconfig

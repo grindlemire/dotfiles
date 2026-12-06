@@ -1,0 +1,39 @@
+# Claude Code plugins, marketplaces and MCP servers. run_onchange_after_40-claude.sh
+# adds whatever is missing when `claude` is on PATH; it never removes or
+# changes what's there. modify_settings.json turns each plugin on or off.
+claude:
+  marketplaces:
+    - name: claude-plugins-official
+      source: anthropics/claude-plugins-official
+    - name: grindlemire-plugins
+      source: grindlemire/claude-plugins
+    - name: superpowers-marketplace
+      source: obra/superpowers-marketplace
+    - name: upstash
+      source: upstash/skills
+
+  # Installed at user scope; `enabled` goes into settings.json enabledPlugins.
+  plugins:
+    - id: gopls-lsp@claude-plugins-official
+      enabled: true
+    - id: vercel@claude-plugins-official
+      enabled: true
+
+  # User-scope MCP servers (`claude mcp add --scope user`). `{uid}` in an
+  # argument becomes the user's numeric id. A server that needs secrets sets
+  # `secrets: <profile>` and runs under `dots sec run <profile> --`; never
+  # write a value here. Private servers belong in the private repo.
+  mcp:
+    - name: playwright
+      command: npx
+      args: ["@playwright/mcp@latest", "--browser", "chromium", "--output-dir", "/tmp/claude-{uid}/playwright-mcp", "--headless", "--isolated", "--user-agent", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/151.0.0.0 Safari/537.36 HeadlessChrome"]
+    - name: playwright-headed
+      command: npx
+      args: ["@playwright/mcp@latest", "--browser", "chromium", "--output-dir", "/tmp/claude-{uid}/playwright-mcp", "--isolated", "--user-agent", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/151.0.0.0 Safari/537.36 HeadlessChrome"]
+
+  # Trial plugins, only for the test sandboxes: `tc` (CLAUDE_CONFIG_DIR=~/.claude-test)
+  # and `tcx` (CODEX_HOME=~/.codex-test), never the regular installs. From
+  # the author's own marketplace so they track upstream HEAD.
+  trial:
+    marketplace: mattpocock/skills
+    plugin: mattpocock-skills@mattpocock

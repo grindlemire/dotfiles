@@ -1,0 +1,33 @@
+{{- if and (eq .chezmoi.os "darwin") .gui -}}
+#!/usr/bin/env bash
+# macOS keyboard: Caps Lock is Escape. The LaunchAgent
+# (~/Library/LaunchAgents/com.github.grindlemire.dotfiles.capslock.plist)
+# sets it at each login; this sets it now and loads that agent. Both add the
+# mapping only when Caps Lock has none, keeping any other key mappings.
+# Re-runs when this script or the agent changes:
+# {{ include "Library/LaunchAgents/com.github.grindlemire.dotfiles.capslock.plist.tmpl" | sha256sum }}
+set -euo pipefail
+
+label=com.github.grindlemire.dotfiles.capslock
+plist="$HOME/Library/LaunchAgents/$label.plist"
+
+# hidutil prints the current mapping as a plist-style list with decimal
+# values: Caps Lock is 0x700000039 (30064771129), Escape 0x700000029
+# (30064771113).
+current="$(/usr/bin/hidutil property --get UserKeyMapping 2>/dev/null || true)"
+if grep -q 'MappingSrc = 30064771129;' <<<"$current"; then
+  echo "macos: Caps Lock already has a key mapping; leaving it"
+else
+  # Keep the existing pairs and add Caps Lock -> Escape.
+  pairs="$(/usr/bin/awk -F' = ' '
+    /MappingSrc/ { s = $2; sub(/;.*/, "", s) }
+    /MappingDst/ { d = $2; sub(/;.*/, "", d) }
+    /}/ { if (s != "" && d != "") printf "{\"HIDKeyboardModifierMappingSrc\":%s,\"HIDKeyboardModifierMappingDst\":%s},", s, d; s = ""; d = "" }
+  ' <<<"$current")"
+  /usr/bin/hidutil property --set "{\"UserKeyMapping\":[${pairs}{\"HIDKeyboardModifierMappingSrc\":30064771129,\"HIDKeyboardModifierMappingDst\":30064771113}]}" >/dev/null
+fi
+
+if [ -f "$plist" ] && ! launchctl print "gui/$(id -u)/$label" >/dev/null 2>&1; then
+  launchctl bootstrap "gui/$(id -u)" "$plist" || echo "macos: couldn't load $plist; it loads at next login"
+fi
+{{ end -}}
