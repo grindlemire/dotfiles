@@ -1,0 +1,26 @@
+#!/usr/bin/env bash
+# Leak check: refuse a commit whose staged changes add a private term to this
+# public repo. The terms live in ~/dotfiles-private/denylist, one extended
+# regex per line (case-insensitive; # starts a comment), because the list
+# itself names things this repo must not. Without that file the check is
+# skipped. ~/dotfiles-private/install.sh points core.hooksPath here.
+set -euo pipefail
+
+list="$HOME/dotfiles-private/denylist"
+[ -f "$list" ] || exit 0
+patterns="$(grep -vE '^[[:space:]]*(#|$)' "$list" || true)"
+[ -n "$patterns" ] || exit 0
+
+# Added lines and the paths of added or renamed files.
+added="$(
+  git diff --cached --no-color --unified=0 --diff-filter=d |
+    grep -E '^\+' | grep -vE '^\+\+\+ ' || true
+  git diff --cached --name-only --diff-filter=AR || true
+)"
+hits="$(printf '%s\n' "$added" | grep -inE -f <(printf '%s\n' "$patterns") || true)"
+[ -z "$hits" ] && exit 0
+
+echo "pre-commit: staged changes match terms in $list:" >&2
+printf '%s\n' "$hits" | cut -c1-200 | sed 's/^/  /' >&2
+echo "Move that content to ~/dotfiles-private, or fix the denylist if it's a false match." >&2
+exit 1

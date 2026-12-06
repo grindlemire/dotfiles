@@ -564,6 +564,8 @@ HOMEBREW_AUTO_UPDATE_SECS=2629746
 . ~/dotfiles/docker.sh 2>/dev/null
 # source in the untracked environment specific configuration
 . ~/dotfiles/local-zshrc.sh 2>/dev/null
+# and the shell config kept out of this public repo, if that repo is cloned
+. ~/dotfiles-private/zshrc.sh 2>/dev/null
 
 [ -f "$HOME/.local/bin/env" ] && . "$HOME/.local/bin/env"
 
