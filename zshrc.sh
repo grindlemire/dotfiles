@@ -42,9 +42,11 @@ c() {
 
 # Installed Apps and scripts added to PATH
 export PATH=~/Apps/bin:~/dotfiles/scripts:$PATH
-export PATH="$PATH:/Applications/Visual Studio Code.app/Contents/Resources/app/bin"
-export PATH=/opt/homebrew/bin:$PATH
-export PATH=~/Library/Python/3.9/bin:$PATH
+if [[ $OSTYPE == darwin* ]]; then
+    export PATH="$PATH:/Applications/Visual Studio Code.app/Contents/Resources/app/bin"
+    export PATH=/opt/homebrew/bin:$PATH
+    export PATH=~/Library/Python/3.9/bin:$PATH
+fi
 export PATH=$HOME/.local/bin:$PATH
 
 # editor needs to be set for commits without -m
@@ -148,7 +150,12 @@ to_gif() {
 ###############################################################################
 
 myip() {
-    ifconfig en0 | sed -En 's/127.0.0.1//;s/.*inet (addr:)?(([0-9]*\.){3}[0-9]*).*/\2/p'
+    if [[ $OSTYPE == darwin* ]]; then
+        ifconfig en0 | sed -En 's/127.0.0.1//;s/.*inet (addr:)?(([0-9]*\.){3}[0-9]*).*/\2/p'
+    else
+        # source address of the default route; a route lookup, sends nothing
+        ip -4 route get 1.1.1.1 | sed -En 's/.* src ([0-9.]+).*/\1/p'
+    fi
 }
 
 # set window title and share pwd accross sessions
@@ -558,7 +565,7 @@ HOMEBREW_AUTO_UPDATE_SECS=2629746
 # source in the untracked environment specific configuration
 . ~/dotfiles/local-zshrc.sh 2>/dev/null
 
-. "$HOME/.local/bin/env"
+[ -f "$HOME/.local/bin/env" ] && . "$HOME/.local/bin/env"
 
 # Ralph Wiggum loop - run claude with a prompt file until <promise>COMPLETE</promise> or max iterations
 execute() {
@@ -676,10 +683,10 @@ cc() {
 }
 
 # Added by Antigravity
-export PATH="/Users/joelholsteen/.antigravity/antigravity/bin:$PATH"
+[ -d "$HOME/.antigravity/antigravity/bin" ] && export PATH="$HOME/.antigravity/antigravity/bin:$PATH"
 
 # bun completions
-[ -s "/Users/joelholsteen/.bun/_bun" ] && source "/Users/joelholsteen/.bun/_bun"
+[ -s "$HOME/.bun/_bun" ] && source "$HOME/.bun/_bun"
 
 # bun
 export BUN_INSTALL="$HOME/.bun"
