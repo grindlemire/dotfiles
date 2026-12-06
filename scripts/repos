@@ -26,7 +26,7 @@ behind:N|this GitHub backup copy is N commits old; git pull before using it
 personal-ns|company repo stored under your personal account, not alethi-dev
 !unsynced|this GitHub backup has commits GitStack lacks; run gs repo pull-github in the main copy
 !orphan|GitHub backup copy with no main copy next to it
-!company-code|company repo sitting in personal/; move it to alethi/ or mynqs/
+!company-code|company repo sitting in personal/; move it to its company's folder
 !not-oss|your own or company repo sitting in oss/
 !no-remote|personal/ repo with no server copy; push it somewhere or move it to scratch/
 !has-remote|scratch/ repo that has a server copy; move it to personal/
@@ -50,7 +50,12 @@ print_flags() {
 }
 
 ROOT="${REPOS_ROOT:-$HOME/code}"
-COMPANY_OWNERS=" alethi-dev alethi-co mynqs "
+# Company accounts, and the ~/code folders that hold company repos. Accounts
+# that shouldn't be named in this public repo go in ~/dotfiles-private/repos.conf,
+# which is read if it exists and may add to or replace these.
+COMPANY_OWNERS=" alethi-dev alethi-co "
+COMPANY_BUCKETS=" alethi "
+[ -f "$HOME/dotfiles-private/repos.conf" ] && . "$HOME/dotfiles-private/repos.conf"
 PERSONAL_OWNER="grindlemire"
 GLOBAL_EMAIL="$(git config --global user.email 2>/dev/null || true)"
 
@@ -93,7 +98,7 @@ default_branch() {
 # repo costs a dozen small git processes and running them in turn is slow.
 row() {
   local repo="$1" rel bucket name host slug where owner last flags unpushed
-  local dirty wts email primary tip branch behind
+  local dirty wts email primary tip branch behind kind
   rel="${repo#"$ROOT"/}"
   bucket="${rel%%/*}"
   name="${rel##*/}"
@@ -121,8 +126,10 @@ row() {
     fi
 
     email="$(git -C "$repo" config user.email 2>/dev/null || true)"
-    case "$bucket" in
-      alethi|mynqs)
+    kind="$bucket"
+    case "$COMPANY_BUCKETS" in *" $bucket "*) kind=company ;; esac
+    case "$kind" in
+      company)
         [ "$owner" = "$PERSONAL_OWNER" ] && add "personal-ns"
         [ -n "$GLOBAL_EMAIL" ] && [ "$email" = "$GLOBAL_EMAIL" ] && add "!personal-email"
         ;;

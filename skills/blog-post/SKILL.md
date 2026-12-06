@@ -7,8 +7,9 @@ description: Use when drafting or revising a blog post or essay in Joel's voice 
 
 Joel's long-form writing argues one claim through a causal chain, in his own
 voice, with nothing invented on his behalf. This skill is the process for
-getting there. GitStack product posts also read
-`~/code/alethi/gitstack/marketing/brain/voice.md` and `product-facts.md`.
+getting there. GitStack product posts also read `voice.md` and
+`product-facts.md` in GitStack's marketing brain: the `repo` and `brain` keys
+of `[gitstack]` in `~/.config/marketer/projects.toml` give its folder.
 
 ## 1. Grill before drafting
 
