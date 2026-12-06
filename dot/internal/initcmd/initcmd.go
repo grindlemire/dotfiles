@@ -1,0 +1,329 @@
+// Package initcmd implements `dots init`: set up this machine from the public
+// repo, then the private one, then show the login checklist. Running it again
+// is safe: existing clones are only fetched and the apply is the safe apply.
+// See ../../CONTRACT.md.
+package initcmd
+
+import (
+	"flag"
+	"fmt"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strconv"
+	"strings"
+
+	"github.com/grindlemire/dotfiles/dot/internal/apply"
+	"github.com/grindlemire/dotfiles/dot/internal/config"
+	"github.com/grindlemire/dotfiles/dot/internal/fsx"
+	"github.com/grindlemire/dotfiles/dot/internal/run"
+)
+
+type options struct {
+	user          string
+	profile       string
+	gui           optBool
+	yes           bool
+	noPrivate     bool
+	publicRemote  string
+	privateRemote string
+	dryRun        bool
+	force         bool
+}
+
+// optBool is a bool flag that knows whether it was given.
+type optBool struct {
+	set, val bool
+}
+
+func (b *optBool) String() string {
+	if !b.set {
+		return "guess"
+	}
+	return strconv.FormatBool(b.val)
+}
+
+func (b *optBool) Set(s string) error {
+	v, err := strconv.ParseBool(s)
+	if err != nil {
+		return err
+	}
+	b.set, b.val = true, v
+	return nil
+}
+
+func (b *optBool) IsBoolFlag() bool { return true }
+
+func parse(args []string) (*options, error) {
+	o := &options{}
+	fs := flag.NewFlagSet("dots init", flag.ContinueOnError)
+	fs.StringVar(&o.profile, "profile", "", "full (default) or corp")
+	fs.Var(&o.gui, "gui", "this machine has a desktop: true or false (default: guess)")
+	fs.BoolVar(&o.yes, "yes", false, "never prompt: accept defaults, allow non-interactive package installs, skip logins")
+	fs.BoolVar(&o.noPrivate, "no-private", false, "don't clone or apply the private repo")
+	fs.StringVar(&o.publicRemote, "public-remote", "", "clone the public repo from this URL")
+	fs.StringVar(&o.privateRemote, "private-remote", "", "clone the private repo from this URL")
+	fs.BoolVar(&o.dryRun, "dry-run", false, "print what would happen and change nothing")
+	fs.BoolVar(&o.force, "force", false, "move aside a chezmoi config that belongs to another chezmoi source (to *.before-dots) instead of stopping")
+	fs.Usage = func() {
+		fmt.Fprintln(fs.Output(), "usage: dots init [user] [--profile full|corp] [--gui=true|false] [--yes] [--no-private] [--public-remote URL] [--private-remote URL] [--dry-run] [--force]")
+		fs.PrintDefaults()
+	}
+	// The user may come before or after the flags.
+	if err := fs.Parse(args); err != nil {
+		return nil, err
+	}
+	rest := fs.Args()
+	if len(rest) > 0 {
+		o.user = rest[0]
+		if err := fs.Parse(rest[1:]); err != nil {
+			return nil, err
+		}
+		if fs.NArg() > 0 {
+			return nil, fmt.Errorf("unexpected arguments: %s", strings.Join(fs.Args(), " "))
+		}
+	}
+	if o.profile != "" && o.profile != "full" && o.profile != "corp" {
+		return nil, fmt.Errorf("--profile must be full or corp, not %q", o.profile)
+	}
+	return o, nil
+}
+
+// Main runs the command with the arguments after its name and returns the
+// process exit code.
+func Main(args []string) int {
+	o, err := parse(args)
+	if err != nil {
+		if err == flag.ErrHelp {
+			return 0
+		}
+		fmt.Fprintln(os.Stderr, "dots init:", err)
+		return 2
+	}
+	cfg, err := resolveConfig(o)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "dots init:", err)
+		return 1
+	}
+	if cfg.Profile == "corp" {
+		err = initCorp(o, cfg)
+	} else {
+		err = initFull(o, cfg)
+	}
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "dots init:", err)
+		return 1
+	}
+	return 0
+}
+
+// resolveConfig merges the existing config (if any), the user argument and
+// the flags.
+func resolveConfig(o *options) (config.Config, error) {
+	cfg, exists, err := config.Load()
+	if err != nil {
+		return cfg, err
+	}
+	wasCorp := exists && cfg.Profile == "corp"
+	if !exists {
+		cfg = config.Defaults(o.user)
+	} else if o.user != "" && o.user != cfg.User {
+		d := config.Defaults(o.user)
+		cfg.User, cfg.PublicRemote, cfg.PrivateRemote = d.User, d.PublicRemote, d.PrivateRemote
+	}
+	if o.profile != "" {
+		cfg.Profile = o.profile
+	}
+	if cfg.Profile == "corp" && !wasCorp && o.publicRemote == "" {
+		// Corp clones anonymously from the GitHub mirror by default.
+		cfg.PublicRemote = githubURL(cfg.User, "dotfiles")
+	}
+	if o.publicRemote != "" {
+		cfg.PublicRemote = o.publicRemote
+	}
+	if o.privateRemote != "" {
+		cfg.PrivateRemote = o.privateRemote
+	}
+	return cfg, nil
+}
+
+func githubURL(user, repo string) string {
+	return "https://github.com/" + user + "/" + repo + ".git"
+}
+
+func step(format string, a ...any) {
+	fmt.Printf("\n==> "+format+"\n", a...)
+}
+
+func initFull(o *options, cfg config.Config) error {
+	// Tools dots downloads go to ~/.local/bin; chezmoi's scripts must find
+	// them (mise in particular) before the new shell config puts it on PATH.
+	if bin := filepath.Join(config.Home(), ".local", "bin"); !onPath(bin) {
+		os.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	}
+	step("tools: git, chezmoi, mise")
+	if err := ensureTools(o, "git", "chezmoi", "mise"); err != nil {
+		return err
+	}
+	gui := guessGUI()
+	if o.gui.set {
+		gui = o.gui.val
+	}
+
+	step("config: %s", config.Collapse(config.Path()))
+	if err := saveConfig(o, cfg); err != nil {
+		return err
+	}
+
+	step("public repo: %s", config.Collapse(cfg.PublicDir))
+	if err := clonePublic(o, &cfg); err != nil {
+		return err
+	}
+
+	privateOK := false
+	if o.noPrivate {
+		step("private repo: skipped (--no-private)")
+	} else {
+		step("private repo: %s", config.Collapse(cfg.PrivateDir))
+		privateOK = clonePrivate(o, cfg)
+	}
+
+	repos := []config.Repo{cfg.PublicRepo()}
+	if privateOK {
+		repos = append(repos, cfg.PrivateRepo())
+	}
+	step("chezmoi: init and safe apply (gui=%t)", gui)
+	failed := false
+	for _, repo := range repos {
+		if err := chezmoiInitApply(o, cfg, repo, gui); err != nil {
+			fmt.Printf("%s: %v\n", repo.Name, err)
+			failed = true
+		}
+	}
+
+	step("logins")
+	printLogins()
+	if failed {
+		return fmt.Errorf("finished with errors (see above); fix them and run dots init again")
+	}
+	return nil
+}
+
+func saveConfig(o *options, cfg config.Config) error {
+	if o.dryRun {
+		fmt.Printf("would write %s (user %s, profile %s)\n", config.Collapse(config.Path()), cfg.User, cfg.Profile)
+		return nil
+	}
+	if err := config.Save(cfg); err != nil {
+		return err
+	}
+	fmt.Printf("wrote %s\n", config.Collapse(config.Path()))
+	return nil
+}
+
+// guessGUI: macOS yes; Linux yes when a display is set or Omarchy is here.
+func guessGUI() bool {
+	switch runtime.GOOS {
+	case "darwin":
+		return true
+	case "linux":
+		if os.Getenv("WAYLAND_DISPLAY") != "" || os.Getenv("DISPLAY") != "" {
+			return true
+		}
+		_, err := os.Stat(filepath.Join(config.Home(), ".local", "share", "omarchy"))
+		return err == nil
+	}
+	return false
+}
+
+// chezmoiInitApply runs chezmoi init for the source (generating its config
+// from .chezmoi.toml.tmpl, keeping answers already given) and then the safe
+// apply. Under --dry-run chezmoi init writes to a temporary config so the
+// plan can still be shown.
+func chezmoiInitApply(o *options, cfg config.Config, repo config.Repo, gui bool) error {
+	if !run.Has("chezmoi") {
+		if o.dryRun {
+			fmt.Printf("%s: chezmoi isn't installed yet; can't show the plan\n", repo.Name)
+			return nil
+		}
+		return fmt.Errorf("chezmoi isn't installed")
+	}
+	if !run.IsRepo(repo.Dir) {
+		if o.dryRun {
+			fmt.Printf("%s: not cloned yet; can't show the plan\n", repo.Name)
+			return nil
+		}
+		return fmt.Errorf("not cloned at %s", config.Collapse(repo.Dir))
+	}
+	// The public source shares chezmoi's default config and state: never
+	// take them over from another chezmoi setup without --force.
+	movedAside := false
+	if !repo.Private {
+		if err := apply.CheckPublicChezmoi(cfg); err != nil {
+			if !o.force {
+				return err
+			}
+			if err := apply.MovePublicChezmoiAside(o.dryRun, os.Stdout); err != nil {
+				return err
+			}
+			movedAside = true
+		}
+	}
+	if o.dryRun {
+		if _, err := os.Stat(repo.ChezmoiConfig); err != nil || movedAside {
+			tmp, err := os.MkdirTemp("", "dots-init-")
+			if err != nil {
+				return err
+			}
+			defer os.RemoveAll(tmp) // made by us just now
+			repo.ChezmoiConfig = filepath.Join(tmp, "chezmoi.toml")
+			repo.ChezmoiState = filepath.Join(tmp, "chezmoistate.boltdb")
+		}
+	}
+	c := apply.NewChezmoi(cfg, repo, o.yes)
+	c.Env = append(c.Env, "DOT_GUI="+strconv.FormatBool(gui))
+	args := []string{"init", "--promptBool", "gui=" + strconv.FormatBool(gui), "--promptString", "profile=" + cfg.Profile}
+	if o.yes || !run.IsTerminal(os.Stdin) {
+		args = append(args, "--no-tty", "--promptDefaults")
+		if !repo.Private {
+			args = append(args, "--promptString", "signing_key=")
+		}
+	}
+	if err := c.Stream(args...); err != nil {
+		return fmt.Errorf("chezmoi init: %w", err)
+	}
+	if !repo.Private && !o.dryRun {
+		if err := apply.RecordPublicSource(cfg); err != nil {
+			return fmt.Errorf("recording the source in %s: %w", config.Collapse(repo.ChezmoiConfig), err)
+		}
+	}
+	return apply.ApplySource(c, fsx.NewRepos(cfg.RepoDirs()...), nil, o.dryRun, os.Stdout)
+}
+
+func initCorp(o *options, cfg config.Config) error {
+	fmt.Println("corp profile: public repo only, nothing installed, no chezmoi, no private repo")
+	if !run.Has("git") {
+		return fmt.Errorf("git isn't installed; the corp profile installs nothing, so install git and run dots init --profile corp again")
+	}
+	step("public repo: %s", config.Collapse(cfg.PublicDir))
+	if err := clonePublic(o, &cfg); err != nil {
+		return err
+	}
+	step("config: %s", config.Collapse(config.Path()))
+	if err := saveConfig(o, cfg); err != nil {
+		return err
+	}
+	step("links")
+	if o.dryRun && !run.IsRepo(cfg.PublicDir) {
+		for _, l := range []string{"~/.zshrc", "~/.config/zsh/*.zsh", "~/.config/git/config"} {
+			fmt.Println("would link", l)
+		}
+		return nil
+	}
+	if _, err := apply.Corp(cfg, o.dryRun, nil, os.Stdout); err != nil {
+		return err
+	}
+	fmt.Println("\nPut work-only shell config (aliases, hosts) in ~/.config/zsh/local.zsh: it is sourced if present and never tracked.")
+	fmt.Println("Git identity is left to this machine: dots links behaviour settings only.")
+	return nil
+}

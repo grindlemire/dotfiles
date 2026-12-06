@@ -1,0 +1,291 @@
+package apply
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"github.com/grindlemire/dotfiles/dot/internal/config"
+	"github.com/grindlemire/dotfiles/dot/internal/fsx"
+)
+
+// Kind is how the safe-apply rule treats a target.
+type Kind int
+
+const (
+	KindEntry  Kind = iota // a file, folder or symlink
+	KindScript             // run_ script: always runs
+	KindModify             // modify_ target: runs unless it is a foreign link or inside a skipped folder
+)
+
+// Step is one target the plan applies.
+type Step struct {
+	Target string
+	Kind   Kind
+	Next   byte // chezmoi's status second column
+}
+
+// Plan is what a safe apply of one source will do.
+type Plan struct {
+	Repo  config.Repo
+	Steps []Step   // in chezmoi's order (before-scripts, entries, after-scripts)
+	Skips []string // targets left alone, reported to the user
+	// Reasons holds the skip line for a skipped target when it isn't the
+	// usual SkipMessage (a modify_ target that is a link elsewhere).
+	Reasons map[string]string
+	// Hidden are targets skipped because a parent folder was skipped. They
+	// aren't reported one by one.
+	Hidden []string
+}
+
+// Targets lists the targets to pass to chezmoi apply.
+func (p *Plan) Targets() []string {
+	t := make([]string, len(p.Steps))
+	for i, s := range p.Steps {
+		t[i] = s.Target
+	}
+	return t
+}
+
+// Counts returns how many entries change and how many scripts (and modify_
+// targets) run.
+func (p *Plan) Counts() (changes, scripts int) {
+	for _, s := range p.Steps {
+		if s.Kind == KindEntry {
+			changes++
+		} else {
+			scripts++
+		}
+	}
+	return
+}
+
+// SkipMessage is the contract's message for a skipped target.
+func SkipMessage(target string) string {
+	p := config.Collapse(target)
+	return "skip: " + p + " exists and isn't managed by dots; move it aside or run dots apply --force " + p
+}
+
+// LinkSkipMessage is the message for a modify_ target that is a symlink to
+// somewhere outside the repos: chezmoi would replace the link with a file.
+func LinkSkipMessage(target, dest string) string {
+	p := config.Collapse(target)
+	return "skip: " + p + " is a link to " + config.Collapse(dest) +
+		", outside the dotfiles; dots apply --force " + p + " would replace the link with a file"
+}
+
+// SkipLine is what to print for a skipped target.
+func (p *Plan) SkipLine(target string) string {
+	if r, ok := p.Reasons[target]; ok {
+		return r
+	}
+	return SkipMessage(target)
+}
+
+// planInput is what MakePlan decides from, so the decision can be tested
+// without chezmoi.
+type planInput struct {
+	status  []StatusLine
+	managed map[string]Managed
+	written map[string]EntryState
+	force   map[string]bool
+	repos   fsx.Repos
+	home    string
+	// intended returns what a template target should contain, for the
+	// "already has the intended content" rule; nil to skip that check.
+	intended func(target string) ([]byte, bool)
+}
+
+// MakePlan reads chezmoi's view of the source and decides, target by
+// target, what is safe to apply.
+func MakePlan(c Chezmoi, repos fsx.Repos, force map[string]bool) (*Plan, error) {
+	status, err := c.Status()
+	if err != nil {
+		return nil, err
+	}
+	p := &Plan{Repo: c.Repo}
+	if len(status) == 0 {
+		return p, nil
+	}
+	managed, err := c.Managed()
+	if err != nil {
+		return nil, err
+	}
+	written, err := c.Written()
+	if err != nil {
+		return nil, err
+	}
+	in := planInput{
+		status: status, managed: managed, written: written, force: force,
+		repos: repos, home: config.Home(),
+		intended: func(target string) ([]byte, bool) {
+			out, err := c.Runner().Output("chezmoi", c.Args("cat", target)...)
+			if err != nil {
+				return nil, false
+			}
+			return []byte(out), true
+		},
+	}
+	decide(p, in)
+	return p, nil
+}
+
+func decide(p *Plan, in planInput) {
+	var skippedDirs []string
+	under := func(t string) bool {
+		for _, d := range skippedDirs {
+			if strings.HasPrefix(t, d+string(filepath.Separator)) {
+				return true
+			}
+		}
+		return false
+	}
+	skip := func(target, reason string) {
+		p.Skips = append(p.Skips, target)
+		if reason != "" {
+			if p.Reasons == nil {
+				p.Reasons = map[string]string{}
+			}
+			p.Reasons[target] = reason
+		}
+	}
+	for _, st := range in.status {
+		m := in.managed[st.Target]
+		kind := kindOf(m.Source, st.Next)
+		step := Step{Target: st.Target, Kind: kind, Next: st.Next}
+		switch {
+		case kind == KindScript:
+			// Scripts write no target of their own: they always run.
+			p.Steps = append(p.Steps, step)
+		case in.force[st.Target]:
+			p.Steps = append(p.Steps, step)
+		case under(st.Target):
+			// Everything beneath a skipped folder, modify_ targets included
+			// (they would be written through a link the user owns).
+			p.Hidden = append(p.Hidden, st.Target)
+		case kind == KindModify:
+			if dest, ok := foreignLink(st.Target, in.repos); ok {
+				skip(st.Target, LinkSkipMessage(st.Target, dest))
+				continue
+			}
+			p.Steps = append(p.Steps, step)
+		case safe(st, m, in):
+			p.Steps = append(p.Steps, step)
+		default:
+			skip(st.Target, "")
+			skippedDirs = append(skippedDirs, st.Target)
+		}
+	}
+}
+
+// foreignLink reports whether target is a symlink pointing outside both
+// repos (existing or not), and where it points. chezmoi removes such a link
+// before writing a modify_ target's output, which would cut it from the file
+// it shares with something else.
+func foreignLink(target string, repos fsx.Repos) (string, bool) {
+	fi, err := os.Lstat(target)
+	if err != nil || fi.Mode()&fs.ModeSymlink == 0 {
+		return "", false
+	}
+	dest, err := fsx.LinkDest(target)
+	if err != nil {
+		return "(unreadable)", true
+	}
+	if repos.Contains(dest) {
+		return "", false
+	}
+	return dest, true
+}
+
+// unchangedSinceWritten reports whether target is still exactly what
+// chezmoi's entry state says it last wrote there: a file with the recorded
+// contents hash, or a symlink whose destination has the recorded hash.
+// Having a record at all isn't enough: the record may be from another
+// chezmoi source sharing the state, or the user may have changed the target
+// since.
+func unchangedSinceWritten(target string, es EntryState) bool {
+	if es.ContentsSHA256 == "" {
+		return false
+	}
+	fi, err := os.Lstat(target)
+	if err != nil {
+		return false
+	}
+	var data []byte
+	switch {
+	case es.Type == "file" && fi.Mode().IsRegular():
+		if data, err = os.ReadFile(target); err != nil {
+			return false
+		}
+	case es.Type == "symlink" && fi.Mode()&fs.ModeSymlink != 0:
+		dest, err := os.Readlink(target)
+		if err != nil {
+			return false
+		}
+		data = []byte(dest)
+	default:
+		return false
+	}
+	sum := sha256.Sum256(data)
+	return strings.EqualFold(hex.EncodeToString(sum[:]), es.ContentsSHA256)
+}
+
+func kindOf(source string, next byte) Kind {
+	base := filepath.Base(source)
+	switch {
+	case next == 'R' || strings.HasPrefix(base, "run_"):
+		return KindScript
+	case strings.HasPrefix(base, "modify_"):
+		return KindModify
+	}
+	return KindEntry
+}
+
+// safe applies the contract's rule to one entry.
+func safe(st StatusLine, m Managed, in planInput) bool {
+	state, err := in.repos.Inspect(st.Target)
+	if err != nil {
+		return false
+	}
+	switch state {
+	case fsx.Missing, fsx.BrokenLink, fsx.RepoLink:
+		return true
+	}
+	// Seen through a parent folder that is a link into a repo: repo content.
+	if in.repos.UnderRepoLink(st.Target, in.home) {
+		return true
+	}
+	// chezmoi wrote it and nobody changed it since.
+	if es, ok := in.written[st.Target]; ok && st.Last == ' ' && unchangedSinceWritten(st.Target, es) {
+		return true
+	}
+	srcBase := filepath.Base(m.Source)
+	srcInfo, srcErr := os.Stat(m.Source)
+	// An existing real folder where the source is a folder: chezmoi only
+	// adjusts its permissions, unless the source is exact_ (which deletes
+	// whatever the source doesn't list).
+	if state == fsx.Dir && srcErr == nil && srcInfo.IsDir() {
+		return !strings.HasPrefix(srcBase, "exact_") && !strings.Contains(srcBase, "_exact_")
+	}
+	// A real file that already has the intended content.
+	if state == fsx.File && srcErr == nil && !srcInfo.IsDir() && st.Next == 'M' {
+		have, err := os.ReadFile(st.Target)
+		if err != nil {
+			return false
+		}
+		if strings.HasSuffix(srcBase, ".tmpl") || strings.HasPrefix(srcBase, "symlink_") {
+			if in.intended == nil || strings.HasPrefix(srcBase, "symlink_") {
+				return false
+			}
+			want, ok := in.intended(st.Target)
+			return ok && bytes.Equal(bytes.TrimSpace(have), bytes.TrimSpace(want))
+		}
+		want, err := os.ReadFile(m.Source)
+		return err == nil && bytes.Equal(have, want)
+	}
+	return false
+}

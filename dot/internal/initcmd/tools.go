@@ -1,0 +1,323 @@
+package initcmd
+
+import (
+	"archive/tar"
+	"bufio"
+	"bytes"
+	"compress/gzip"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"path"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"time"
+
+	"github.com/grindlemire/dotfiles/dot/internal/config"
+	"github.com/grindlemire/dotfiles/dot/internal/run"
+)
+
+// ensureTools installs whichever of names is missing: brew on macOS (when
+// brew exists), pacman on Arch, apt-get or dnf for git elsewhere, and
+// otherwise the GitHub release binary for chezmoi and mise, checked against
+// the release's checksums, into ~/.local/bin.
+func ensureTools(o *options, names ...string) error {
+	var missing []string
+	for _, n := range names {
+		if !run.Has(n) {
+			missing = append(missing, n)
+		}
+	}
+	if len(missing) == 0 {
+		return nil
+	}
+	switch {
+	case runtime.GOOS == "darwin" && run.Has("brew"):
+		cmd := append([]string{"brew", "install"}, missing...)
+		line := run.Format(cmd[0], cmd[1:]...)
+		if o.dryRun {
+			fmt.Println("would run:", line)
+			return nil
+		}
+		if !o.yes && !run.Confirm(fmt.Sprintf("Install %s with: %s?", strings.Join(missing, ", "), line), true) {
+			return fmt.Errorf("%s not installed; install it and run dots init again", strings.Join(missing, ", "))
+		}
+		return run.Runner{}.Interactive(cmd[0], cmd[1:]...)
+	case isArch():
+		return systemInstall(o, "pacman", []string{"-S", "--needed", "--noconfirm"}, missing)
+	}
+	var rest []string
+	for _, n := range missing {
+		if n != "git" {
+			rest = append(rest, n)
+			continue
+		}
+		switch {
+		case run.Has("apt-get"):
+			if err := systemInstall(o, "apt-get", []string{"install", "-y"}, []string{"git"}); err != nil {
+				return err
+			}
+		case run.Has("dnf"):
+			if err := systemInstall(o, "dnf", []string{"install", "-y"}, []string{"git"}); err != nil {
+				return err
+			}
+		default:
+			return fmt.Errorf("git isn't installed and dots doesn't know this system's package manager; install git and run dots init again")
+		}
+	}
+	for _, n := range rest {
+		if o.dryRun {
+			fmt.Printf("would download %s's latest release into ~/.local/bin (checksum verified)\n", n)
+			continue
+		}
+		if err := downloadRelease(n); err != nil {
+			return fmt.Errorf("installing %s: %w", n, err)
+		}
+	}
+	return nil
+}
+
+// systemInstall runs a package manager through sudo (unless root), asking
+// first unless --yes (so the package manager itself is told not to ask).
+func systemInstall(o *options, pm string, args, pkgs []string) error {
+	cmd := append(append([]string{pm}, args...), pkgs...)
+	if os.Geteuid() != 0 {
+		if !run.Has("sudo") {
+			return fmt.Errorf("need to install %s but sudo isn't available; run as root: %s", strings.Join(pkgs, ", "), run.Format(cmd[0], cmd[1:]...))
+		}
+		cmd = append([]string{"sudo"}, cmd...)
+	}
+	line := run.Format(cmd[0], cmd[1:]...)
+	if o.dryRun {
+		fmt.Println("would run:", line)
+		return nil
+	}
+	if !o.yes && !run.Confirm(fmt.Sprintf("Install %s with: %s?", strings.Join(pkgs, ", "), line), true) {
+		return fmt.Errorf("%s not installed; install it and run dots init again", strings.Join(pkgs, ", "))
+	}
+	if pm == "apt-get" {
+		update := []string{"apt-get", "update"}
+		if os.Geteuid() != 0 {
+			update = append([]string{"sudo"}, update...)
+		}
+		_ = run.Runner{}.Interactive(update[0], update[1:]...)
+	}
+	return run.Runner{}.Interactive(cmd[0], cmd[1:]...)
+}
+
+// isArch reports whether this is Arch Linux (Omarchy included).
+func isArch() bool {
+	if runtime.GOOS != "linux" {
+		return false
+	}
+	if _, err := os.Stat("/etc/arch-release"); err == nil {
+		return true
+	}
+	data, err := os.ReadFile("/etc/os-release")
+	if err != nil {
+		return false
+	}
+	for _, l := range strings.Split(string(data), "\n") {
+		if l == "ID=arch" || l == `ID="arch"` || strings.HasPrefix(l, "ID_LIKE=") && strings.Contains(l, "arch") {
+			return true
+		}
+	}
+	return false
+}
+
+// release describes where a tool's binary and checksums live.
+type release struct {
+	repo    string                                         // owner/name on GitHub
+	asset   func(tag, goos, goarch string) string          // the file to download
+	sums    func(tag string) string                        // the checksums file
+	extract func(data []byte, tool string) ([]byte, error) // nil: the asset is the binary
+}
+
+var releases = map[string]release{
+	"chezmoi": {
+		repo: "twpayne/chezmoi",
+		asset: func(tag, goos, goarch string) string {
+			return fmt.Sprintf("chezmoi_%s_%s_%s.tar.gz", strings.TrimPrefix(tag, "v"), goos, goarch)
+		},
+		sums:    func(tag string) string { return fmt.Sprintf("chezmoi_%s_checksums.txt", strings.TrimPrefix(tag, "v")) },
+		extract: untarFile,
+	},
+	"mise": {
+		repo: "jdx/mise",
+		asset: func(tag, goos, goarch string) string {
+			if goos == "darwin" {
+				goos = "macos"
+			}
+			if goarch == "amd64" {
+				goarch = "x64"
+			}
+			return fmt.Sprintf("mise-%s-%s-%s", tag, goos, goarch)
+		},
+		sums: func(string) string { return "SHASUMS256.txt" },
+	},
+}
+
+// httpClient gives up on a server that doesn't answer, but not on a slow
+// download (the mise binary is tens of MB).
+var httpClient = &http.Client{Transport: &http.Transport{
+	Proxy:                 http.ProxyFromEnvironment,
+	TLSHandshakeTimeout:   30 * time.Second,
+	ResponseHeaderTimeout: 60 * time.Second,
+}}
+
+// downloadRelease puts the latest release binary of tool in ~/.local/bin.
+func downloadRelease(tool string) error {
+	rel, ok := releases[tool]
+	if !ok {
+		return fmt.Errorf("no release download known for %s", tool)
+	}
+	bin := filepath.Join(config.Home(), ".local", "bin")
+	dst := filepath.Join(bin, tool)
+	if _, err := os.Lstat(dst); err == nil {
+		return fmt.Errorf("%s exists but isn't an executable program; move it aside", config.Collapse(dst))
+	}
+	tag, err := latestTag(rel.repo)
+	if err != nil {
+		return err
+	}
+	asset := rel.asset(tag, runtime.GOOS, runtime.GOARCH)
+	base := "https://github.com/" + rel.repo + "/releases/download/" + tag + "/"
+	fmt.Printf("downloading %s %s (%s)\n", tool, tag, asset)
+	sums, err := get(base + rel.sums(tag))
+	if err != nil {
+		return err
+	}
+	data, err := get(base + asset)
+	if err != nil {
+		return err
+	}
+	if err := verifySum(sums, asset, data); err != nil {
+		return err
+	}
+	if rel.extract != nil {
+		if data, err = rel.extract(data, tool); err != nil {
+			return err
+		}
+	}
+	if err := os.MkdirAll(bin, 0o755); err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(bin, "."+tool+"-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(tmp.Name()) // no-op after the rename
+	if _, err := tmp.Write(data); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Chmod(0o755); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	if err := os.Rename(tmp.Name(), dst); err != nil {
+		return err
+	}
+	fmt.Printf("installed %s (sha256 verified)\n", config.Collapse(dst))
+	if !onPath(bin) {
+		fmt.Printf("note: %s isn't on PATH yet; the shell config adds it\n", config.Collapse(bin))
+	}
+	return nil
+}
+
+func onPath(dir string) bool {
+	for _, p := range filepath.SplitList(os.Getenv("PATH")) {
+		if filepath.Clean(p) == dir {
+			return true
+		}
+	}
+	return false
+}
+
+// latestTag asks GitHub for the latest release's tag, from the redirect of
+// /releases/latest (no API rate limit).
+func latestTag(repo string) (string, error) {
+	c := *httpClient
+	c.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	resp, err := c.Get("https://github.com/" + repo + "/releases/latest")
+	if err != nil {
+		return "", err
+	}
+	resp.Body.Close()
+	return tagFromLocation(resp.Header.Get("Location"))
+}
+
+func tagFromLocation(loc string) (string, error) {
+	i := strings.LastIndex(loc, "/releases/tag/")
+	if i < 0 {
+		return "", fmt.Errorf("couldn't find the latest release (redirect to %q)", loc)
+	}
+	tag := path.Base(loc[i:])
+	if tag == "" || tag == "tag" {
+		return "", fmt.Errorf("couldn't find the latest release (redirect to %q)", loc)
+	}
+	return tag, nil
+}
+
+func get(url string) ([]byte, error) {
+	resp, err := httpClient.Get(url)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("GET %s: %s", url, resp.Status)
+	}
+	return io.ReadAll(resp.Body)
+}
+
+// verifySum checks data against asset's line in a sha256sum-style file
+// ("<hex>  <name>", name possibly prefixed with "./" or "*").
+func verifySum(sums []byte, asset string, data []byte) error {
+	sc := bufio.NewScanner(bytes.NewReader(sums))
+	for sc.Scan() {
+		fields := strings.Fields(sc.Text())
+		if len(fields) != 2 {
+			continue
+		}
+		name := strings.TrimPrefix(strings.TrimPrefix(fields[1], "*"), "./")
+		if name != asset {
+			continue
+		}
+		got := sha256.Sum256(data)
+		if !strings.EqualFold(hex.EncodeToString(got[:]), fields[0]) {
+			return fmt.Errorf("checksum mismatch for %s: refusing to install it", asset)
+		}
+		return nil
+	}
+	return fmt.Errorf("%s isn't listed in the release's checksums; refusing to install it", asset)
+}
+
+// untarFile returns the file named tool at the top of a .tar.gz.
+func untarFile(data []byte, tool string) ([]byte, error) {
+	gz, err := gzip.NewReader(bytes.NewReader(data))
+	if err != nil {
+		return nil, err
+	}
+	tr := tar.NewReader(gz)
+	for {
+		h, err := tr.Next()
+		if errors.Is(err, io.EOF) {
+			return nil, fmt.Errorf("%s not found in the archive", tool)
+		}
+		if err != nil {
+			return nil, err
+		}
+		if h.Typeflag == tar.TypeReg && path.Clean(h.Name) == tool {
+			return io.ReadAll(io.LimitReader(tr, 512<<20))
+		}
+	}
+}

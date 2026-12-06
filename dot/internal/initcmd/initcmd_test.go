@@ -1,0 +1,353 @@
+package initcmd
+
+import (
+	"archive/tar"
+	"bytes"
+	"compress/gzip"
+	"crypto/sha256"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+
+	"github.com/grindlemire/dotfiles/dot/internal/config"
+	"github.com/grindlemire/dotfiles/dot/internal/run"
+	"github.com/grindlemire/dotfiles/dot/internal/run/runtest"
+)
+
+func TestParse(t *testing.T) {
+	o, err := parse([]string{"--yes", "acme", "--gui=false", "--profile", "corp", "--force"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if o.user != "acme" || !o.yes || !o.gui.set || o.gui.val || o.profile != "corp" || !o.force {
+		t.Errorf("parsed %+v", o)
+	}
+	o, _ = parse(nil)
+	if o.gui.set || o.user != "" {
+		t.Errorf("defaults: %+v", o)
+	}
+	if _, err := parse([]string{"--profile", "work"}); err == nil {
+		t.Error("bad profile accepted")
+	}
+	if _, err := parse([]string{"a", "b"}); err == nil {
+		t.Error("two users accepted")
+	}
+}
+
+func TestResolveConfig(t *testing.T) {
+	runtest.FakeHome(t)
+	cfg, err := resolveConfig(&options{user: "acme"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.PublicRemote != "https://gitstack.sh/acme/dotfiles.git" || cfg.Profile != "full" {
+		t.Errorf("full defaults: %+v", cfg)
+	}
+	cfg, _ = resolveConfig(&options{user: "acme", profile: "corp"})
+	if cfg.PublicRemote != "https://github.com/acme/dotfiles.git" {
+		t.Errorf("corp should clone from GitHub: %s", cfg.PublicRemote)
+	}
+	cfg, _ = resolveConfig(&options{user: "acme", profile: "corp", publicRemote: "https://example.com/d.git"})
+	if cfg.PublicRemote != "https://example.com/d.git" {
+		t.Errorf("--public-remote ignored: %s", cfg.PublicRemote)
+	}
+	// An existing config is kept; a corp machine keeps its custom remote.
+	runtest.Must(t, config.Save(cfg))
+	cfg, _ = resolveConfig(&options{})
+	if cfg.Profile != "corp" || cfg.PublicRemote != "https://example.com/d.git" {
+		t.Errorf("existing config not kept: %+v", cfg)
+	}
+}
+
+func TestVerifySum(t *testing.T) {
+	data := []byte("binary")
+	sum := fmt.Sprintf("%x", sha256.Sum256(data))
+	sums := []byte("deadbeef  other\n" + sum + "  ./mise-v1-linux-x64\n")
+	if err := verifySum(sums, "mise-v1-linux-x64", data); err != nil {
+		t.Errorf("good sum rejected: %v", err)
+	}
+	if err := verifySum(sums, "mise-v1-linux-x64", []byte("tampered")); err == nil {
+		t.Error("bad sum accepted")
+	}
+	if err := verifySum(sums, "missing", data); err == nil {
+		t.Error("unlisted asset accepted")
+	}
+}
+
+func TestTagFromLocation(t *testing.T) {
+	tag, err := tagFromLocation("https://github.com/twpayne/chezmoi/releases/tag/v2.74.2")
+	if err != nil || tag != "v2.74.2" {
+		t.Errorf("got %q, %v", tag, err)
+	}
+	if _, err := tagFromLocation("https://github.com/x/y/releases"); err == nil {
+		t.Error("no tag accepted")
+	}
+}
+
+func TestReleaseAssets(t *testing.T) {
+	c, m := releases["chezmoi"], releases["mise"]
+	if got := c.asset("v2.74.2", "linux", "arm64"); got != "chezmoi_2.74.2_linux_arm64.tar.gz" {
+		t.Errorf("chezmoi asset %s", got)
+	}
+	if got := c.sums("v2.74.2"); got != "chezmoi_2.74.2_checksums.txt" {
+		t.Errorf("chezmoi sums %s", got)
+	}
+	if got := m.asset("v2026.12.4", "darwin", "arm64"); got != "mise-v2026.12.4-macos-arm64" {
+		t.Errorf("mise asset %s", got)
+	}
+	if got := m.asset("v2026.12.4", "linux", "amd64"); got != "mise-v2026.12.4-linux-x64" {
+		t.Errorf("mise asset %s", got)
+	}
+}
+
+func TestUntarFile(t *testing.T) {
+	var buf bytes.Buffer
+	gz := gzip.NewWriter(&buf)
+	tw := tar.NewWriter(gz)
+	for name, body := range map[string]string{"README.md": "r", "chezmoi": "bin", "completions/chezmoi.zsh": "c"} {
+		runtest.Must(t, tw.WriteHeader(&tar.Header{Name: name, Mode: 0o755, Size: int64(len(body)), Typeflag: tar.TypeReg}))
+		_, _ = tw.Write([]byte(body))
+	}
+	tw.Close()
+	gz.Close()
+	got, err := untarFile(buf.Bytes(), "chezmoi")
+	if err != nil || string(got) != "bin" {
+		t.Errorf("got %q, %v", got, err)
+	}
+}
+
+func TestGuessGUI(t *testing.T) {
+	home := runtest.FakeHome(t)
+	t.Setenv("DISPLAY", "")
+	t.Setenv("WAYLAND_DISPLAY", "")
+	switch {
+	case isDarwin():
+		if !guessGUI() {
+			t.Error("macOS should guess gui")
+		}
+	default:
+		if guessGUI() {
+			t.Error("headless Linux guessed gui")
+		}
+		runtest.Must(t, os.MkdirAll(filepath.Join(home, ".local/share/omarchy"), 0o755))
+		if !guessGUI() {
+			t.Error("Omarchy should guess gui")
+		}
+	}
+}
+
+// fixture makes a bare public repo with a chezmoi source using the
+// contract's prompts.
+func fixture(t *testing.T) *runtest.Remote {
+	t.Helper()
+	r := runtest.NewRemote(t)
+	r.Commit(t, ".chezmoiroot", "home\n")
+	r.Commit(t, "home/.chezmoi.toml.tmpl", `{{- $gui := promptBoolOnce . "gui" "gui" -}}
+{{- $profile := promptStringOnce . "profile" "profile" -}}
+{{- $sk := promptStringOnce . "signing_key" "signing_key" -}}
+{{- $name := promptStringOnce . "name" "name" "acme" -}}
+mode = "symlink"
+[data]
+gui = {{ $gui }}
+profile = {{ $profile | quote }}
+signing_key = {{ $sk | quote }}
+name = {{ $name | quote }}
+`)
+	r.Commit(t, "home/dot_zshrc", "source ~/.config/zsh/*.zsh\n")
+	r.Commit(t, "home/dot_config/zsh/10-a.zsh", "alias a=b\n")
+	r.Commit(t, "home/dot_config/git/config", "[pull]\n\tff = only\n")
+	r.Commit(t, "home/dot_identity.tmpl", "{{ .name }} {{ .profile }} {{ .gui }}\n")
+	return r
+}
+
+func TestInitFullWithChezmoi(t *testing.T) {
+	cz, ok1 := run.Look("chezmoi")
+	ms, ok2 := run.Look("mise")
+	if !ok1 || !ok2 {
+		t.Skip("needs chezmoi and mise on PATH (dots init would otherwise install them)")
+	}
+	home := runtest.FakeHome(t)
+	remote := fixture(t)
+	gitPath, err := exec.LookPath("git")
+	if err != nil {
+		t.Skip("git not installed")
+	}
+	// Only the tools needed: no gh, gs, op or claude from the real machine.
+	t.Setenv("PATH", strings.Join([]string{filepath.Dir(cz), filepath.Dir(ms), filepath.Dir(gitPath), "/usr/bin", "/bin"}, string(os.PathListSeparator)))
+	runtest.Write(t, filepath.Join(home, ".zshrc"), "mine\n")
+
+	args := []string{"acme", "--yes", "--gui=false", "--public-remote", remote.Bare, "--private-remote", filepath.Join(home, "nope.git")}
+	if code := Main(args); code != 0 {
+		t.Fatalf("dots init exited %d", code)
+	}
+	cfg, exists, err := config.Load()
+	if err != nil || !exists || cfg.User != "acme" || cfg.Profile != "full" {
+		t.Fatalf("config: %+v %v %v", cfg, exists, err)
+	}
+	if b, _ := os.ReadFile(filepath.Join(home, ".zshrc")); string(b) != "mine\n" {
+		t.Error("the user's .zshrc was changed")
+	}
+	if b, _ := os.ReadFile(filepath.Join(home, ".identity")); string(b) != "acme full false\n" {
+		t.Errorf(".identity = %q", b)
+	}
+	if _, err := os.Lstat(cfg.PrivateDir); !os.IsNotExist(err) {
+		t.Error("private dir created although the clone failed")
+	}
+	// Idempotent: a second run succeeds and changes nothing.
+	if code := Main(args); code != 0 {
+		t.Fatalf("second dots init exited %d", code)
+	}
+}
+
+// TestInitRefusesForeignChezmoi: chezmoi's default config belongs to another
+// chezmoi setup, so dots init stops unless --force, which moves it aside.
+func TestInitRefusesForeignChezmoi(t *testing.T) {
+	cz, ok1 := run.Look("chezmoi")
+	ms, ok2 := run.Look("mise")
+	if !ok1 || !ok2 {
+		t.Skip("needs chezmoi and mise on PATH (dots init would otherwise install them)")
+	}
+	home := runtest.FakeHome(t)
+	remote := fixture(t)
+	gitPath, err := exec.LookPath("git")
+	if err != nil {
+		t.Skip("git not installed")
+	}
+	t.Setenv("PATH", strings.Join([]string{filepath.Dir(cz), filepath.Dir(ms), filepath.Dir(gitPath), "/usr/bin", "/bin"}, string(os.PathListSeparator)))
+	runtest.Write(t, filepath.Join(home, ".local/share/chezmoi/dot_zshrc"), "theirs\n")
+	chezmoiToml := filepath.Join(home, ".config/chezmoi/chezmoi.toml")
+	runtest.Write(t, chezmoiToml, "[data]\n  email = \"me@example.com\"\n")
+
+	args := []string{"acme", "--yes", "--gui=false", "--no-private", "--public-remote", remote.Bare}
+	if code := Main(args); code != 1 {
+		t.Fatalf("dots init exited %d, want 1", code)
+	}
+	if b, _ := os.ReadFile(chezmoiToml); string(b) != "[data]\n  email = \"me@example.com\"\n" {
+		t.Fatalf("the other setup's config was changed: %q", b)
+	}
+	if _, err := os.Lstat(filepath.Join(home, ".zshrc")); !os.IsNotExist(err) {
+		t.Fatal("applied although init refused")
+	}
+	if code := Main(append(args, "--force")); code != 0 {
+		t.Fatalf("dots init --force exited %d", code)
+	}
+	if b, _ := os.ReadFile(chezmoiToml + ".before-dots"); !strings.Contains(string(b), "me@example.com") {
+		t.Errorf("old config not kept as .before-dots: %q", b)
+	}
+	if b, _ := os.ReadFile(chezmoiToml); !strings.Contains(string(b), `mode = "symlink"`) || !strings.Contains(string(b), "sourceDir = ") {
+		t.Errorf("new config = %q", b)
+	}
+	// The other setup's source folder is still there, but the config now
+	// names this repo: a second run goes ahead.
+	if code := Main(args); code != 0 {
+		t.Fatalf("second dots init exited %d", code)
+	}
+	if b, _ := os.ReadFile(chezmoiToml); strings.Count(string(b), "sourceDir = ") != 1 {
+		t.Errorf("config after the second run = %q", b)
+	}
+}
+
+func TestInitCorp(t *testing.T) {
+	home := runtest.FakeHome(t)
+	remote := fixture(t)
+	t.Setenv("PATH", "/usr/bin:/bin")
+	runtest.Write(t, filepath.Join(home, ".config/git/config"), "[user]\n\tname = corp\n")
+
+	if code := Main([]string{"acme", "--profile", "corp", "--dry-run", "--public-remote", remote.Bare}); code != 0 {
+		t.Fatalf("dry run exited %d", code)
+	}
+	if _, err := os.Lstat(filepath.Join(home, "dotfiles")); !os.IsNotExist(err) {
+		t.Fatal("dry run cloned")
+	}
+	if code := Main([]string{"acme", "--profile", "corp", "--public-remote", remote.Bare}); code != 0 {
+		t.Fatalf("exited %d", code)
+	}
+	if d, err := os.Readlink(filepath.Join(home, ".zshrc")); err != nil || !strings.HasSuffix(d, "home/dot_zshrc") {
+		t.Errorf(".zshrc link %q %v", d, err)
+	}
+	if b, _ := os.ReadFile(filepath.Join(home, ".config/git/config")); !strings.Contains(string(b), "corp") {
+		t.Error("corp's git config replaced")
+	}
+	cfg, _, _ := config.Load()
+	if cfg.Profile != "corp" || cfg.PublicRemote != remote.Bare {
+		t.Errorf("config %+v", cfg)
+	}
+	for _, p := range []string{".config/chezmoi", ".local/bin", "dotfiles-private"} {
+		if _, err := os.Lstat(filepath.Join(home, p)); !os.IsNotExist(err) {
+			t.Errorf("corp created %s", p)
+		}
+	}
+	// Again: fine.
+	if code := Main([]string{"--profile", "corp"}); code != 0 {
+		t.Fatalf("second run exited %d", code)
+	}
+}
+
+func isDarwin() bool { return runtime.GOOS == "darwin" }
+
+// TestClonePrivateThroughGH: private_remote has no credentials, so dots
+// falls back to GitHub through gh. A fake gh says it is logged in, and git's
+// insteadOf sends the GitHub URL to a local bare repo.
+func TestClonePrivateThroughGH(t *testing.T) {
+	home := runtest.FakeHome(t)
+	remote := runtest.NewRemote(t)
+	bin := filepath.Join(home, "bin")
+	runtest.Write(t, filepath.Join(bin, "gh"), "#!/bin/sh\nexit 0\n")
+	runtest.Must(t, os.Chmod(filepath.Join(bin, "gh"), 0o755))
+	gitPath, err := exec.LookPath("git")
+	if err != nil {
+		t.Skip("git not installed")
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+filepath.Dir(gitPath)+":/usr/bin:/bin")
+	t.Setenv("GIT_CONFIG_COUNT", "1")
+	t.Setenv("GIT_CONFIG_KEY_0", "url."+remote.Bare+".insteadOf")
+	t.Setenv("GIT_CONFIG_VALUE_0", "https://github.com/acme/dotfiles-private.git")
+
+	cfg := config.Defaults("acme")
+	cfg.PrivateRemote = filepath.Join(home, "no-such-remote.git")
+	if !clonePrivate(&options{yes: true}, cfg) {
+		t.Fatal("clonePrivate failed")
+	}
+	if got := runtest.Git(t, cfg.PrivateDir, "remote", "get-url", "origin"); got != cfg.PrivateRemote {
+		t.Errorf("origin = %s", got)
+	}
+	if got := runtest.Git(t, cfg.PrivateDir, "config", "remote.github.url"); got != "https://github.com/acme/dotfiles-private.git" {
+		t.Errorf("github remote = %s", got)
+	}
+	helpers := runtest.Git(t, cfg.PrivateDir, "config", "--local", "--get-all", "credential.https://github.com.helper")
+	if !strings.HasSuffix(helpers, "gh auth git-credential") {
+		t.Errorf("credential helpers = %q", helpers)
+	}
+	// Running again only fetches.
+	if !clonePrivate(&options{yes: true}, cfg) {
+		t.Error("second clonePrivate failed")
+	}
+}
+
+// TestDownloadRelease downloads the real chezmoi and mise releases into a
+// fake home and checks their checksums. It needs the network, so it runs
+// only with DOT_TEST_DOWNLOAD=1.
+func TestDownloadRelease(t *testing.T) {
+	if os.Getenv("DOT_TEST_DOWNLOAD") != "1" {
+		t.Skip("set DOT_TEST_DOWNLOAD=1 to download real releases")
+	}
+	home := runtest.FakeHome(t)
+	for _, tool := range []string{"chezmoi", "mise"} {
+		if err := downloadRelease(tool); err != nil {
+			t.Fatalf("%s: %v", tool, err)
+		}
+		p := filepath.Join(home, ".local", "bin", tool)
+		out, err := exec.Command(p, "--version").CombinedOutput()
+		if err != nil {
+			t.Fatalf("%s --version: %v\n%s", tool, err, out)
+		}
+		t.Logf("%s", out)
+		if err := downloadRelease(tool); err == nil {
+			t.Errorf("%s: second download overwrote the existing binary", tool)
+		}
+	}
+}

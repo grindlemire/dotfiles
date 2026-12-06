@@ -1,0 +1,52 @@
+package doctor
+
+import (
+	"reflect"
+	"strings"
+	"testing"
+
+	"github.com/grindlemire/dotfiles/dot/internal/config"
+	"github.com/grindlemire/dotfiles/dot/internal/run/runtest"
+)
+
+func TestMiseProblems(t *testing.T) {
+	out := `version: 2026.12.4
+
+env_vars:
+  (none)
+
+2 problems found:
+
+1. mise is not activated, run mise help activate or
+   read documentation for activation instructions.
+
+2. failed to load settings: No such file or directory (os error 2)
+
+1 warning found:
+
+1. something minor
+`
+	want := []string{
+		"mise is not activated, run mise help activate or read documentation for activation instructions.",
+		"failed to load settings: No such file or directory (os error 2)",
+	}
+	if got := miseProblems(out); !reflect.DeepEqual(got, want) {
+		t.Errorf("got %q", got)
+	}
+}
+
+func TestCorpRepoChecks(t *testing.T) {
+	runtest.FakeHome(t)
+	t.Setenv("PATH", "/usr/bin:/bin")
+	cfg := config.Defaults("acme")
+	cfg.Profile = "corp"
+	var out strings.Builder
+	r := &Report{out: &out}
+	Run(cfg, r)
+	if r.fails != 1 || !strings.Contains(out.String(), "fail  dotfiles: not cloned") {
+		t.Errorf("want one fail for the missing public clone:\n%s", out.String())
+	}
+	if strings.Contains(out.String(), "chezmoi") || strings.Contains(out.String(), "ssh agent") {
+		t.Errorf("corp doctor checked full-profile things:\n%s", out.String())
+	}
+}
