@@ -1,107 +1,60 @@
 # dotfiles
 
-Personal shell configuration and utility scripts
+My dev environment: zsh, git, SSH, dev tools through mise, Claude Code
+config and skills, on macOS and Linux. `dots` (in `dot/`) sets up a machine
+from this repo with chezmoi; a private repo adds what can't be public.
+Rules for changing anything are in [AGENTS.md](AGENTS.md).
 
-## Setup
-
-Place this repository in `~/dotfiles` and symlink the main configuration:
+## Start
 
 ```bash
-ln -s ~/dotfiles/zshrc.sh ~/.zshrc
-ln -s ~/dotfiles/ghostty/config ~/.config/ghostty/config
+dots init                 # this repo, then the private one if you have access
+dots init --no-private    # this repo only
+dots init --profile corp  # a work laptop: shell and git behaviour only
 ```
 
-## Configuration Files
+`dots init` installs chezmoi and mise, asks a few questions once (desktop or
+headless, git name and email, an SSH signing key), links the config and
+installs the tools. Re-running it, or `dots apply`, changes nothing that's
+already right, and never overwrites a file it didn't create.
 
-### Core Shell Configuration
+The corp profile installs nothing: it links the zsh files and
+`~/.config/git/config` (aliases, functions, prompt, git behaviour, no
+identity). Put work-only shell config in `~/.config/zsh/local.zsh`, which is
+never tracked.
 
-- **`zshrc.sh`** - Main zsh configuration with aliases, functions, and shell settings
-- **`zprofile.sh`** - Sources local zprofile configuration for startup scripts
+Day to day: `dots update` (pull and apply), `dots upgrade` (newer tool
+versions), `dots doctor` (what's broken or behind).
 
-### Platform-Specific
+## What's where
 
-- **`macbook.sh`** - macOS-specific settings including key remapping (Caps Lock → Escape)
+| Path | What |
+|---|---|
+| `home/` | chezmoi source, mirroring `$HOME` |
+| `home/dot_config/zsh/` | shell config by topic (aliases, git and worktree helpers, prompt, ...) |
+| `home/dot_config/mise/conf.d/10-dotfiles.toml` | every dev tool |
+| `home/.chezmoidata/` | system packages, Claude plugins and MCP servers |
+| `skills/` | Claude Code and Codex skills, linked into `~/.claude/skills` and `~/.agents/skills` |
+| `writing/` | writing voice pack, linked to `~/.config/writing` |
+| `claude/statusline.sh` | Claude Code status line: project, branch, GitStack stack or PR; model, context, limits |
+| `scripts/` | small CLIs on `PATH` (`repos`, `gtest`, `gpr`, `scratch-rm`, ...) |
+| `completions/` | zsh completions |
+| `dot/` | the `dots` program |
 
-### Utility Modules
+## Shell highlights
 
-- **`docker.sh`** - Docker and docker-compose shortcuts and utilities
-- **`virtualenv.sh`** - Python virtual environment management
-- **`worktree.sh`** - Git worktree utilities for managing multiple branches
+- `c [query]`: jump to a repo under `~/code` (fzf when ambiguous)
+- `wt`: git worktrees in `<repo>/.worktrees` (`wt c <branch>`, `wt d`, `wt l`,
+  `wt p`); gitignored files such as `.env` are symlinked in from the main
+  worktree, minus build output and anything in `.wtignore`
+- `gprune [--dry]`, `glog`, `gpull`/`gpush`, `grelease [-push] [patch|minor|major]`
+- `cc`: Claude Code in auto mode (`cc -s` for prompts)
+- docker (`dssh`, `dlog`, `dcup`, ...), `venv3`, `extract`, `killport`, `myip`
+- vi mode with emacs `^R`/`^A`/`^E`, shared history, prefix search on ↑/↓
 
-### Terminal
+## Legacy
 
-- **`ghostty/config`** - Ghostty terminal configuration (theme, palette, font size)
-
-### Claude Code Status Line
-
-- **`claude/statusline.sh`** - Two-line status line: project, branch and either the GitStack stack position or the open PR; then model, effort, context and usage limits, which only appear past a threshold. `./skills/install.sh` links it to `~/.claude/statusline.sh` and sets the `statusLine` entry in `~/.claude/settings.json`.
-
-### Claude Code Skills
-
-- **`skills/`** - Personal Claude Code skills. Run `./skills/install.sh` to symlink each skill into `~/.claude/skills/`. List a skill in `skills/disabled.txt` to stop installing it without deleting it; the next run removes its link.
-
-## Key Features
-
-### Aliases & Shortcuts
-
-- `ll`, `la`, `lt`, `lla` - Enhanced ls variations
-- `cap` & `check` - Capture and check exit codes
-- `lc` - Count lines in Go/templ files
-- `to_gif` - Convert videos to GIF format
-
-### Git Utilities
-
-- `gcommit [message]` - Add all and commit (auto-timestamps if no message)
-- `gpush/gpull [branch]` - Push/pull current or specified branch
-- `gprune` - Delete merged branches (use `--dry` for preview)
-- `grevert` - Hard reset to previous commit
-- `grollback` - Revert last commit
-- `clone <user/repo>` - Clone from GitHub
-- `git_sign_init <key>` - Setup SSH commit signing
-
-### Docker Shortcuts
-
-- `dssh <container>` - SSH into container
-- `dexec <container> <cmd>` - Execute command in container
-- `dls`, `dstart`, `dstop`, `drm` - Container management
-- `dlog <container>` - Follow container logs
-- `dcup`, `dcstop`, `dcrm`, `dclog` - Docker Compose equivalents
-
-### Python Virtual Environments
-
-- `venv` - Create/activate Python 2 virtualenv
-- `venv3` - Create/activate Python 3 virtualenv
-- `vend` - Deactivate and restore PYTHONPATH
-
-### Git Worktree Management
-
-- `wt` - Unified worktree command (or use individual commands below)
-- `wtc <branch>` - Create/switch to worktree (symlinks gitignored files automatically)
-- `wtd [-f] [branch|path]` - Delete worktree (defaults to current, `-f` to force unmerged)
-- `wtl [-v|-vv]` - List worktrees (`-v` for details, `-vv` to show symlinks)
-- `wtp [-n] [-d] [-f]` - Prune merged and safe detached worktrees
-- `cc [branch]` - Create worktree and launch Claude Code in it
-
-**Symlink sync**: When creating a worktree, gitignored files (e.g., `.env`) are symlinked from the main worktree. Build artifacts like `node_modules`, `vendor`, `dist`, etc. are excluded by default.
-
-**Custom exclusions**: Create `.wtignore` in repo root with patterns to exclude from symlinking:
-```
-# One pattern per line, supports globs
-*.log
-my-large-cache/
-```
-
-### Shell Enhancement
-
-- Vi mode with custom cursor indicators
-- Enhanced history search with ↑/↓ arrows
-- Colored prompts showing user, directory, and git branch
-- Terminal window title updates with current directory
-
-### Custom Navigation
-
-- `myip` - Show local IP address
-
-## Environment Integration
-
-The configuration automatically sources available modules and handles missing files gracefully. Create `local-zshrc.sh` for machine-specific settings that shouldn't be tracked in git.
+`zshrc.sh`, `zprofile.sh`, `macbook.sh`, `docker.sh`, `virtualenv.sh`,
+`worktree.sh`, `bootstrap.sh`, `mise/config.toml`, `skills/install.sh` and
+`scripts/ensure-ssh-agent` are the old setup, used by machines not yet on `dots`.
+They stay unchanged until every machine has moved, then go away.
