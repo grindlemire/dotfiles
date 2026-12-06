@@ -1,6 +1,7 @@
-# redline actions: the buttons redline shows on a selection. Linked to
-# ~/.config/redline/actions.toml by skills/install.sh. Each action names the
-# skill that does the work; the skill holds the instructions.
+# redline config: the buttons redline shows on a selection, and the
+# background agent. Linked to ~/.config/redline/config.toml by
+# skills/install.sh. Each action names the skill that does the work; the
+# skill holds the instructions.
 
 [[action]]
 name = "slop"
@@ -20,3 +21,17 @@ send = "batch"
 note = "none"
 revert = true
 skill = "polish"
+
+# The background agent may also record slop patterns and run the linter in
+# the writing pack (~/.config/writing), for every run: polish uses slop's
+# Record step too.
+[agent]
+add_dirs = ["~/.config/writing"]
+allowed_tools = [
+  "Edit(~/.config/writing/slop.md)",
+  "Edit(~/.config/writing/lint.toml)",
+  "Bash(~/.config/writing/lint *)",
+]
+instructions = """
+Every slop pattern I flag goes through the slop skill's Record step as it comes up. Skip its Commit step: I commit recorded patterns myself when the post is done.
+"""

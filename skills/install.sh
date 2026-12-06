@@ -113,7 +113,7 @@ done
 
 # The writing voice pack (dotfiles/writing): skills read it at
 # ~/.config/writing, and redline reads its actions from
-# ~/.config/redline/actions.toml.
+# ~/.config/redline/config.toml.
 link_config() {
   local src="$1"
   local target="$2"
@@ -129,7 +129,7 @@ link_config() {
 }
 WRITING_DIR="$(cd "$SRC_DIR/../writing" && pwd)"
 link_config "$WRITING_DIR" "${HOME}/.config/writing"
-link_config "$WRITING_DIR/redline.toml" "${HOME}/.config/redline/actions.toml"
+link_config "$WRITING_DIR/redline.toml" "${HOME}/.config/redline/config.toml"
 
 # The Claude Code status line (dotfiles/claude/statusline.sh), and the
 # statusLine entry in settings.json that runs it. Only that one key is set;
