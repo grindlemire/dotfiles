@@ -172,58 +172,12 @@ var httpClient = &http.Client{Transport: &http.Transport{
 
 // downloadRelease puts the latest release binary of tool in ~/.local/bin.
 func downloadRelease(tool string) error {
-	rel, ok := releases[tool]
-	if !ok {
-		return fmt.Errorf("no release download known for %s", tool)
-	}
 	bin := filepath.Join(config.Home(), ".local", "bin")
-	dst := filepath.Join(bin, tool)
-	if _, err := os.Lstat(dst); err == nil {
-		return fmt.Errorf("%s exists but isn't an executable program; move it aside", config.Collapse(dst))
+	if _, err := os.Lstat(filepath.Join(bin, tool)); err == nil {
+		return fmt.Errorf("%s exists but isn't an executable program; move it aside", config.Collapse(filepath.Join(bin, tool)))
 	}
-	tag, err := latestTag(rel.repo)
+	dst, err := installRelease(tool, bin)
 	if err != nil {
-		return err
-	}
-	asset := rel.asset(tag, runtime.GOOS, runtime.GOARCH)
-	base := "https://github.com/" + rel.repo + "/releases/download/" + tag + "/"
-	fmt.Printf("downloading %s %s (%s)\n", tool, tag, asset)
-	sums, err := get(base + rel.sums(tag))
-	if err != nil {
-		return err
-	}
-	data, err := get(base + asset)
-	if err != nil {
-		return err
-	}
-	if err := verifySum(sums, asset, data); err != nil {
-		return err
-	}
-	if rel.extract != nil {
-		if data, err = rel.extract(data, tool); err != nil {
-			return err
-		}
-	}
-	if err := os.MkdirAll(bin, 0o755); err != nil {
-		return err
-	}
-	tmp, err := os.CreateTemp(bin, "."+tool+"-*")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(tmp.Name()) // no-op after the rename
-	if _, err := tmp.Write(data); err != nil {
-		tmp.Close()
-		return err
-	}
-	if err := tmp.Chmod(0o755); err != nil {
-		tmp.Close()
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		return err
-	}
-	if err := os.Rename(tmp.Name(), dst); err != nil {
 		return err
 	}
 	fmt.Printf("installed %s (sha256 verified)\n", config.Collapse(dst))
@@ -231,6 +185,63 @@ func downloadRelease(tool string) error {
 		fmt.Printf("note: %s isn't on PATH yet; the shell config adds it\n", config.Collapse(bin))
 	}
 	return nil
+}
+
+// installRelease downloads the latest release binary of tool, checks it
+// against the release's checksums and writes it to dir/tool, returning that
+// path. It writes nothing outside dir.
+func installRelease(tool, dir string) (string, error) {
+	rel, ok := releases[tool]
+	if !ok {
+		return "", fmt.Errorf("no release download known for %s", tool)
+	}
+	tag, err := latestTag(rel.repo)
+	if err != nil {
+		return "", err
+	}
+	asset := rel.asset(tag, runtime.GOOS, runtime.GOARCH)
+	base := "https://github.com/" + rel.repo + "/releases/download/" + tag + "/"
+	fmt.Printf("downloading %s %s (%s)\n", tool, tag, asset)
+	sums, err := get(base + rel.sums(tag))
+	if err != nil {
+		return "", err
+	}
+	data, err := get(base + asset)
+	if err != nil {
+		return "", err
+	}
+	if err := verifySum(sums, asset, data); err != nil {
+		return "", err
+	}
+	if rel.extract != nil {
+		if data, err = rel.extract(data, tool); err != nil {
+			return "", err
+		}
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return "", err
+	}
+	tmp, err := os.CreateTemp(dir, "."+tool+"-*")
+	if err != nil {
+		return "", err
+	}
+	defer os.Remove(tmp.Name()) // no-op after the rename
+	if _, err := tmp.Write(data); err != nil {
+		tmp.Close()
+		return "", err
+	}
+	if err := tmp.Chmod(0o755); err != nil {
+		tmp.Close()
+		return "", err
+	}
+	if err := tmp.Close(); err != nil {
+		return "", err
+	}
+	dst := filepath.Join(dir, tool)
+	if err := os.Rename(tmp.Name(), dst); err != nil {
+		return "", err
+	}
+	return dst, nil
 }
 
 func onPath(dir string) bool {

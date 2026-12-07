@@ -218,6 +218,13 @@ local edits, on another branch, or with commits of its own is reported and
 left as it is. Under `--dry-run` neither fetches; they say what they would
 fast-forward as of the last fetch.
 
+`dots init --dry-run` writes nothing outside temporary folders, which it
+removes: chezmoi init runs on copies of the chezmoi config and state there.
+When chezmoi isn't installed and a repo is cloned, it fetches chezmoi's
+latest release (checksum verified) into a temporary folder for the plan and
+says so. If that fetch fails, it says installing chezmoi is the first change
+and a dry run after that shows the rest.
+
 Exit codes: 0 success, 1 failure, 2 usage error. Every command that changes
 anything supports `--dry-run` or is itself read-only.
 

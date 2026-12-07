@@ -6,6 +6,7 @@ import (
 	"compress/gzip"
 	"crypto/sha256"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -439,5 +440,141 @@ func TestInitArgs(t *testing.T) {
 	}
 	if got := strings.Join(initArgs(&options{}, cfg, pub, true, true), " "); got != "init --promptBool gui=true --promptString profile=full" {
 		t.Errorf("interactive args = %s", got)
+	}
+}
+
+// captureStdout returns what f prints to os.Stdout (child processes
+// included).
+func captureStdout(t *testing.T, f func()) string {
+	t.Helper()
+	r, w, err := os.Pipe()
+	runtest.Must(t, err)
+	old := os.Stdout
+	os.Stdout = w
+	done := make(chan string)
+	go func() {
+		b, _ := io.ReadAll(r)
+		done <- string(b)
+	}()
+	defer func() { os.Stdout = old }()
+	f()
+	w.Close()
+	os.Stdout = old
+	return <-done
+}
+
+// files lists every path under dir.
+func files(t *testing.T, dir string) []string {
+	t.Helper()
+	var out []string
+	runtest.Must(t, filepath.Walk(dir, func(p string, _ os.FileInfo, err error) error {
+		out = append(out, p)
+		return err
+	}))
+	return out
+}
+
+// noChezmoi sets up a fake home with the public repo cloned and a PATH
+// without chezmoi, and points TMPDIR at a folder the test can check. It
+// returns the init arguments and TMPDIR.
+func noChezmoi(t *testing.T) (args []string, tmp string) {
+	t.Helper()
+	home := runtest.FakeHome(t)
+	remote := fixture(t)
+	remote.Clone(t, filepath.Join(home, "dotfiles"))
+	gitPath, err := exec.LookPath("git")
+	if err != nil {
+		t.Skip("git not installed")
+	}
+	t.Setenv("PATH", filepath.Dir(gitPath)+":/usr/bin:/bin")
+	t.Setenv("DOT_CHEZMOI", "")
+	if run.Has("chezmoi") {
+		t.Skip("chezmoi is in /usr/bin or /bin")
+	}
+	tmp = t.TempDir()
+	t.Setenv("TMPDIR", tmp)
+	return []string{"acme", "--dry-run", "--gui=false", "--no-private", "--public-remote", remote.Bare}, tmp
+}
+
+// TestDryRunFetchesChezmoi: without chezmoi, a dry run fetches it into a
+// temporary folder to show the plan, writes nothing else, and removes it.
+func TestDryRunFetchesChezmoi(t *testing.T) {
+	binary, ok := run.Look("chezmoi")
+	if !ok {
+		t.Skip("needs a chezmoi binary to stand in for the download")
+	}
+	args, tmp := noChezmoi(t)
+	var fetchedTo string
+	defer func(f func(string) (string, error)) { fetchChezmoi = f }(fetchChezmoi)
+	fetchChezmoi = func(dir string) (string, error) {
+		fetchedTo = dir
+		data, err := os.ReadFile(binary)
+		if err != nil {
+			return "", err
+		}
+		p := filepath.Join(dir, "chezmoi")
+		return p, os.WriteFile(p, data, 0o755)
+	}
+	// An existing chezmoi config keeps its answers and isn't rewritten.
+	home := os.Getenv("HOME")
+	czConfig := filepath.Join(home, ".config/chezmoi/chezmoi.toml")
+	mine := "sourceDir = \"" + filepath.Join(home, "dotfiles") + "\"\n[data]\n  name = \"box1\"\n"
+	runtest.Write(t, czConfig, mine)
+	before := files(t, home)
+	var code int
+	out := captureStdout(t, func() { code = Main(args) })
+	if code != 0 {
+		t.Fatalf("dry run exited %d:\n%s", code, out)
+	}
+	if !strings.HasPrefix(fetchedTo, tmp) {
+		t.Errorf("fetched into %q, not a temporary folder", fetchedTo)
+	}
+	if !strings.Contains(out, "fetched chezmoi into a temporary folder for this dry run") {
+		t.Errorf("didn't say chezmoi was fetched for the dry run:\n%s", out)
+	}
+	if !strings.Contains(out, "dotfiles: would apply") {
+		t.Errorf("no plan:\n%s", out)
+	}
+	if !strings.Contains(out, "+box1 full false") {
+		t.Errorf("the plan didn't keep the existing answers:\n%s", out)
+	}
+	if b, _ := os.ReadFile(czConfig); string(b) != mine {
+		t.Errorf("dry run rewrote the chezmoi config: %q", b)
+	}
+	if left := files(t, tmp); len(left) != 1 {
+		t.Errorf("temporary files left behind: %v", left)
+	}
+	had := map[string]bool{}
+	for _, p := range before {
+		had[p] = true
+	}
+	for _, p := range files(t, home) {
+		if !had[p] {
+			t.Errorf("dry run created %s", p)
+		}
+	}
+	if os.Getenv("DOT_CHEZMOI") != "" || run.Has("chezmoi") {
+		t.Error("the fetched chezmoi outlived the dry run")
+	}
+}
+
+// TestDryRunFetchFails: when chezmoi can't be fetched, the dry run says that
+// installing it is the first change.
+func TestDryRunFetchFails(t *testing.T) {
+	args, tmp := noChezmoi(t)
+	defer func(f func(string) (string, error)) { fetchChezmoi = f }(fetchChezmoi)
+	fetchChezmoi = func(string) (string, error) { return "", fmt.Errorf("no network") }
+	var code int
+	out := captureStdout(t, func() { code = Main(args) })
+	if code != 0 {
+		t.Fatalf("dry run exited %d:\n%s", code, out)
+	}
+	for _, want := range []string{"no network", "installing chezmoi is the first change", "dry run after that shows the rest"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("output lacks %q:\n%s", want, out)
+		}
+	}
+	if left := files(t, tmp); len(left) != 1 {
+		t.Errorf("temporary files left behind: %v", left)
 	}
 }
