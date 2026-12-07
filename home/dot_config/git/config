@@ -11,3 +11,8 @@
 # anything private, such as a work identity per folder (the private repo)
 [include]
 	path = ~/.config/git/private.gitconfig
+# machine-local settings, never tracked: what dots adopt moved here from a git
+# config that was on this machine before dots. Included last, so its settings
+# win over everything above. Keep this the last include.
+[include]
+	path = ~/.config/git/local.gitconfig

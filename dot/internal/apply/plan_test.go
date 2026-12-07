@@ -312,3 +312,53 @@ func TestEnvSkipTools(t *testing.T) {
 		t.Error("DOTS_SKIP_TOOLS=1 not passed on")
 	}
 }
+
+// TestDecideDependents: while ~/.config/git/config is skipped as the user's
+// own, the empty ~/.gitconfig isn't created; once it isn't skipped, it is.
+func TestDecideDependents(t *testing.T) {
+	home := fakeHome(t)
+	repo := filepath.Join(filepath.Dir(home), "repo")
+	src := filepath.Join(repo, "home")
+	h := func(p string) string { return filepath.Join(home, p) }
+	write(t, filepath.Join(src, "dot_config/git/config"), "[include]\n")
+	write(t, filepath.Join(src, "create_empty_dot_gitconfig"), "")
+	managed := map[string]Managed{
+		h(".config/git/config"): {h(".config/git/config"), filepath.Join(src, "dot_config/git/config")},
+		h(".gitconfig"):         {h(".gitconfig"), filepath.Join(src, "create_empty_dot_gitconfig")},
+	}
+	status := []StatusLine{{' ', 'M', h(".config/git/config")}, {' ', 'A', h(".gitconfig")}}
+	plan := func() *Plan {
+		p := &Plan{}
+		decide(p, planInput{status: status, managed: managed, repos: fsx.NewRepos(repo), home: home})
+		return p
+	}
+
+	write(t, h(".config/git/config"), "[user]\n\tname = me\n") // the user's own
+	p := plan()
+	if len(p.Steps) != 0 || !reflect.DeepEqual(p.Skips, []string{h(".config/git/config"), h(".gitconfig")}) {
+		t.Fatalf("steps %v, skips %v; want both skipped", p.Targets(), p.Skips)
+	}
+	want := "skip: ~/.gitconfig isn't written while ~/.config/git/config is skipped: it would split git config --global writes away from the existing ~/.config/git/config"
+	if got := p.SkipLine(h(".gitconfig")); got != want {
+		t.Errorf("skip line:\n got %q\nwant %q", got, want)
+	}
+	if p.Blocked[h(".gitconfig")] != h(".config/git/config") {
+		t.Errorf("Blocked = %v", p.Blocked)
+	}
+
+	// Hidden in a skipped folder counts too.
+	must(t, os.RemoveAll(h(".config/git")))
+	write(t, h(".config/git"), "a file where the source has a folder")
+	status = []StatusLine{{' ', 'M', h(".config/git")}, {' ', 'A', h(".config/git/config")}, {' ', 'A', h(".gitconfig")}}
+	managed[h(".config/git")] = Managed{h(".config/git"), filepath.Join(src, "dot_config/git")}
+	if p := plan(); len(p.Steps) != 0 {
+		t.Errorf("hidden: steps %v; want none", p.Targets())
+	}
+
+	// Nothing there: both are applied.
+	must(t, os.Remove(h(".config/git")))
+	status = []StatusLine{{' ', 'A', h(".config/git/config")}, {' ', 'A', h(".gitconfig")}}
+	if p := plan(); len(p.Skips) != 0 || len(p.Steps) != 2 {
+		t.Errorf("fresh: steps %v, skips %v; want both applied", p.Targets(), p.Skips)
+	}
+}

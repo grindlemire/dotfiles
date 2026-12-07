@@ -40,6 +40,23 @@ type Plan struct {
 	// Hidden are targets skipped because a parent folder was skipped. They
 	// aren't reported one by one.
 	Hidden []string
+	// Blocked maps a target skipped only because another target is skipped
+	// (see dependents) to that other target.
+	Blocked map[string]string
+}
+
+// dependents are targets that must not be written while another target of
+// the same source is skipped, because writing them changes how the skipped
+// one works. Paths are relative to $HOME.
+var dependents = []struct {
+	target, on string
+	why        string // ends the skip line
+}{
+	// git config --global writes to ~/.gitconfig when it exists, and to
+	// ~/.config/git/config only when it doesn't. An empty ~/.gitconfig next
+	// to the user's own XDG config would send new settings there instead.
+	{".gitconfig", ".config/git/config",
+		"it would split git config --global writes away from the existing ~/.config/git/config"},
 }
 
 // Targets lists the targets to pass to chezmoi apply.
@@ -180,6 +197,43 @@ func decide(p *Plan, in planInput) {
 			skippedDirs = append(skippedDirs, st.Target)
 		}
 	}
+	blockDependents(p, in.home, skip)
+}
+
+// blockDependents moves a dependent target from the steps to the skips when
+// the target it depends on was skipped (or hidden in a skipped folder).
+func blockDependents(p *Plan, home string, skip func(target, reason string)) {
+	skipped := map[string]bool{}
+	for _, t := range p.Skips {
+		skipped[t] = true
+	}
+	for _, t := range p.Hidden {
+		skipped[t] = true
+	}
+	for _, d := range dependents {
+		target, on := filepath.Join(home, d.target), filepath.Join(home, d.on)
+		if !skipped[on] {
+			continue
+		}
+		for i, s := range p.Steps {
+			if s.Target != target {
+				continue
+			}
+			p.Steps = append(p.Steps[:i], p.Steps[i+1:]...)
+			skip(target, DependentSkipMessage(target, on, d.why))
+			if p.Blocked == nil {
+				p.Blocked = map[string]string{}
+			}
+			p.Blocked[target] = on
+			break
+		}
+	}
+}
+
+// DependentSkipMessage is the message for a target held back because the
+// target it depends on is skipped.
+func DependentSkipMessage(target, on, why string) string {
+	return "skip: " + config.Collapse(target) + " isn't written while " + config.Collapse(on) + " is skipped: " + why
 }
 
 // foreignLink reports whether target is a symlink pointing outside both

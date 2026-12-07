@@ -1,3 +1,8 @@
+# Hosts go in ~/.ssh/config.d/*.conf (private ones come from the private repo).
+# ssh uses the first value it finds for each setting, so what comes first wins.
+# config.d/00-local.conf sorts first: it holds what dots adopt moved here from
+# an ~/.ssh/config that was on this machine before dots, so those settings
+# keep winning as they did before.
 Include ~/.ssh/config.d/*.conf
 {{- if eq .chezmoi.os "darwin" }}
 # colima adds this line itself when it's missing; having it here keeps colima
@@ -5,8 +10,7 @@ Include ~/.ssh/config.d/*.conf
 Include {{ .chezmoi.homeDir }}/.colima/ssh_config
 {{- end }}
 
-# Written by chezmoi from home/private_dot_ssh/config.tmpl. Hosts go in
-# ~/.ssh/config.d/*.conf (private ones come from the private repo).
+# Written by chezmoi from home/private_dot_ssh/config.tmpl.
 # Keys come from the agent at SSH_AUTH_SOCK (~/.config/zsh/05-ssh-agent.zsh).
 {{- if eq .chezmoi.os "darwin" }}
 

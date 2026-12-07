@@ -100,6 +100,13 @@ inside a skipped folder or is a symlink pointing outside both repo clones
 (chezmoi would replace the link with a regular file and cut it from the file
 it points to); that is reported as `skip: <path> is a link to <dest>, outside
 the dotfiles; dots apply --force <path> would replace the link with a file`.
+Some targets depend on another target of the same source and are skipped
+while it is skipped (or inside a skipped folder): `~/.gitconfig` (the
+`create_` target) is not created while `~/.config/git/config` is skipped,
+reported as `skip: ~/.gitconfig isn't written while ~/.config/git/config is
+skipped: it would split git config --global writes away from the existing
+~/.config/git/config` (git writes `--global` settings to `~/.gitconfig` when
+it exists, and to the XDG file only when it doesn't).
 dots then runs `chezmoi apply
 --force --recursive=false <safe targets...>` in chezmoi's status order (which
 keeps `run_before_`/`run_after_` order; scripts run when named as targets).
@@ -131,8 +138,8 @@ finishing (or the user answering no) removes the marker.
 
 | Area | Public target | Private target |
 |---|---|---|
-| git | `~/.config/git/config` (plain: behaviour only, then `[include] path = ~/.config/git/identity` and `[include] path = ~/.config/git/private.gitconfig`, both ignored by git when missing), `~/.config/git/identity` (template, full only: name, email, signing, `allowed_signers`), `~/.config/git/ignore`, and `~/.gitconfig` as `create_` only (made empty if missing, never managed after: tools such as gs, gh and gcloud write there) | `~/.config/git/private.gitconfig` |
-| ssh | `~/.ssh/config` with `Include ~/.ssh/config.d/*.conf` first | `~/.ssh/config.d/*.conf` |
+| git | `~/.config/git/config` (plain: behaviour only, then `[include] path = ~/.config/git/identity`, `[include] path = ~/.config/git/private.gitconfig` and, last, `[include] path = ~/.config/git/local.gitconfig` (machine-local, never tracked; `dots adopt` moves a pre-existing config there), all ignored by git when missing), `~/.config/git/identity` (template, full only: name, email, signing, `allowed_signers`), `~/.config/git/ignore`, and `~/.gitconfig` as `create_` only (made empty if missing, never managed after: tools such as gs, gh and gcloud write there) | `~/.config/git/private.gitconfig` |
+| ssh | `~/.ssh/config` with `Include ~/.ssh/config.d/*.conf` first (ssh takes the first value it finds, so `config.d/00-local.conf`, machine-local and never tracked, sorts first and wins; `dots adopt` moves a pre-existing config there); `~/.ssh/config.d` is 0700 in both sources (`private_config.d`) | `~/.ssh/config.d/*.conf` |
 | zsh | `~/.zshrc` sources `~/.config/zsh/*.zsh` in name order, then `~/.config/zsh/private.zsh`, then `~/.config/zsh/local.zsh` (never tracked) | `~/.config/zsh/private.zsh` |
 | mise | `~/.config/mise/conf.d/10-dotfiles.toml` | `~/.config/mise/conf.d/50-private.toml` |
 | Claude settings | `home/dot_claude/modify_settings.json` sets public keys | same name in the private source sets private keys (hooks appended per event if an equivalent entry is missing: identical JSON, or a match on the tool's own identity rule, so a hook a tool installed itself is not added twice) |
