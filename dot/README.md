@@ -47,7 +47,9 @@ dots adopt ~/.config/git/config ~/.ssh/config
 
 Your file's contents move to `~/.config/git/local.gitconfig` or
 `~/.ssh/config.d/00-local.conf`, which the managed config includes so that
-your settings still win, and a copy stays at `<path>.before-dots`. `dots init`
+your settings still win (except over a per-org git identity from the private
+repo's `orgs.gitconfig`, which loads after it), and a copy stays at
+`<path>.before-dots`. `dots init`
 offers this for each such file (default no). `dots apply --force <path>`
 instead replaces a file outright.
 

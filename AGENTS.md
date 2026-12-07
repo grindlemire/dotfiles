@@ -65,7 +65,9 @@ add only what's missing.
   chezmoi, mise or any of the tools: guard each tool with
   `(( $+commands[x] ))`, branch on `$OSTYPE` at run time, use `$HOME` paths.
 - **Git**: behaviour in `home/dot_config/git/config` (plain, corp-safe);
-  identity and signing in `identity.tmpl`. `~/.gitconfig` is left to tools.
+  identity and signing in `identity.tmpl`; per-org identities in the private
+  repo's `orgs.gitconfig`, included last. `~/.gitconfig` is left to tools;
+  `dots doctor` warns when it overrides a managed setting.
 - **Dev tools** (runtimes, CLIs, npm/go/pipx globals): mise, in
   `home/dot_config/mise/conf.d/10-dotfiles.toml`, or `20-extras.toml` for a
   tool only some machines want (security testing, niche SDKs). Runtimes on a major/minor

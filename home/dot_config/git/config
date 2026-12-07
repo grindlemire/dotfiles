@@ -8,11 +8,16 @@
 # name, email and signing (written by chezmoi on full machines)
 [include]
 	path = ~/.config/git/identity
-# anything private, such as a work identity per folder (the private repo)
+# anything private (the private repo)
 [include]
 	path = ~/.config/git/private.gitconfig
 # machine-local settings, never tracked: what dots adopt moved here from a git
-# config that was on this machine before dots. Included last, so its settings
-# win over everything above. Keep this the last include.
+# config that was on this machine before dots. Its settings win over
+# everything above.
 [include]
 	path = ~/.config/git/local.gitconfig
+# per-org identities (the private repo: includeIf by folder or remote). Last,
+# so an org's identity wins even over a [user] that dots adopt carried into
+# local.gitconfig. Keep this the last include.
+[include]
+	path = ~/.config/git/orgs.gitconfig
