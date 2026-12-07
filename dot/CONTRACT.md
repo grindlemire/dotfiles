@@ -208,6 +208,13 @@ again for nothing.
 
 Neither source manages a target the other manages. `dots check` enforces this.
 
+`dots doctor` (full) checks each `includeIf` in `orgs.gitconfig`: it makes a
+throwaway repo where the condition holds (inside the `gitdir:` folder, or with
+a remote matching `hasconfig:remote.*.url:`), removes it after, and warns when
+the email, signing key or `core.sshCommand` git uses there differ from the
+identity file's, as when a `[user]` in `~/.gitconfig` (read last) wins. A
+folder missing on the machine is reported, not created.
+
 ## Commands and flags
 
 | Command | Flags |

@@ -4,6 +4,7 @@
 package doctor
 
 import (
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -13,6 +14,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -101,6 +103,7 @@ func Run(cfg config.Config, r *Report) {
 		checkSSHAgent(r)
 		checkSigning(r)
 		checkGitconfigOverrides(r)
+		checkIdentities(r)
 		checkOp(r)
 	} else {
 		checkCorpLinks(cfg, r)
@@ -547,6 +550,220 @@ func checkGitconfigOverrides(r *Report) {
 	}
 	r.add(Warn, "git: ~/.gitconfig sets %s, which win over the managed config (git reads ~/.gitconfig last); move what you want to keep to ~/.config/git/local.gitconfig and remove it there",
 		strings.Join(over, ", "))
+}
+
+// checkIdentities checks each per-org identity in ~/.config/git/orgs.gitconfig
+// (the private repo writes it) the way git applies it: in a throwaway repo
+// where the includeIf condition holds, plain git config --get must give the
+// identity file's email, signing key and ssh command. Anything git loads
+// later (a [user] in ~/.gitconfig, an older include) wins over the identity,
+// and the org's repos then commit as someone else without a word.
+func checkIdentities(r *Report) {
+	home := config.Home()
+	orgs := filepath.Join(home, ".config", "git", "orgs.gitconfig")
+	if _, err := os.Stat(orgs); err != nil {
+		return
+	}
+	out, err := short.In(home).Output("git", "config", "--file", orgs, "-z", "--get-regexp", `^includeif\.`)
+	if err != nil && run.ExitCode(err) != 1 { // 1: no includeIf at all
+		r.add(Warn, "git identities: can't read %s: %v", config.Collapse(orgs), firstLine(err.Error()))
+		return
+	}
+	// the GitHub signing keys, fetched once, on first need
+	var ghKeys []string
+	ghFetched, ghOK := false, false
+	registered := func(pub string) (yes, known bool) {
+		if !ghFetched {
+			ghKeys, ghOK = githubSigningKeys()
+			ghFetched = true
+		}
+		return slices.ContainsFunc(ghKeys, func(k string) bool { return keyID(k) == keyID(pub) }), ghOK
+	}
+	n := 0
+	for _, entry := range strings.Split(out, "\x00") {
+		key, value, _ := strings.Cut(entry, "\n")
+		if !strings.HasSuffix(key, ".path") || len(key) <= len("includeif..path") {
+			continue
+		}
+		n++
+		cond := key[len("includeif.") : len(key)-len(".path")]
+		file := config.Expand(value)
+		if !filepath.IsAbs(file) {
+			file = filepath.Join(filepath.Dir(orgs), file)
+		}
+		checkIdentity(r, strings.TrimSuffix(filepath.Base(file), ".gitconfig"), cond, file, registered)
+	}
+	if n == 0 {
+		r.add(OK, "git identities: %s has no per-org identities", config.Collapse(orgs))
+	}
+}
+
+// identityKeys are the settings an identity sets and a repo must end up with.
+var identityKeys = []string{"user.email", "user.signingkey", "core.sshCommand"}
+
+func checkIdentity(r *Report, id, cond, file string, registered func(pub string) (bool, bool)) {
+	label := fmt.Sprintf("git identity %s (%s)", id, cond)
+	if _, err := os.Stat(file); err != nil {
+		r.add(Warn, "%s: %s doesn't exist", label, config.Collapse(file))
+		return
+	}
+	want := gitValues(config.Home(), "--file", file, "--includes")
+	dir, done, skip, err := conditionRepo(cond)
+	switch {
+	case err != nil:
+		r.add(Warn, "%s: can't make a repo to check it in: %v", label, firstLine(err.Error()))
+		return
+	case skip != "":
+		r.add(OK, "%s: %s", label, skip)
+		return
+	}
+	got := gitValues(dir)
+	done()
+
+	email, key, ssh := want["user.email"], want["user.signingkey"], want["core.sshCommand"]
+	var problems []string
+	switch {
+	case email == "":
+		problems = append(problems, config.Collapse(file)+" sets no user.email")
+	case got["user.email"] != email:
+		problems = append(problems, fmt.Sprintf("commits use %s, not %s: something git loads later wins (git config --show-origin --get-all user.email inside such a repo shows what)",
+			orDefault(got["user.email"], "no email"), email))
+	}
+	if got["user.signingkey"] != key {
+		problems = append(problems, fmt.Sprintf("user.signingkey is %s, not %s", showKey(got["user.signingkey"]), showKey(key)))
+	}
+	if got["core.sshCommand"] != ssh {
+		problems = append(problems, fmt.Sprintf("core.sshCommand is %q, not %q", got["core.sshCommand"], ssh))
+	}
+	if strings.HasPrefix(key, "~/") || filepath.IsAbs(key) {
+		path := config.Expand(key)
+		if _, err := os.Stat(path); err != nil {
+			problems = append(problems, fmt.Sprintf("signing key %s doesn't exist", config.Collapse(path)))
+		} else if pubPath, pub := publicKey(path); pub != "" {
+			if yes, known := registered(pub); known && !yes {
+				problems = append(problems, fmt.Sprintf("%s not registered on GitHub as a signing key: gh ssh-key add %s --type signing", config.Collapse(pubPath), config.Collapse(pubPath)))
+			}
+		}
+	}
+	if len(problems) > 0 {
+		r.add(Warn, "%s: %s", label, strings.Join(problems, "; "))
+		return
+	}
+	r.add(OK, "%s: %s, signing key %s", label, email, showKey(key))
+}
+
+// conditionRepo makes a throwaway repo where the includeIf condition holds
+// and returns it with a func that removes it. For a condition it can't
+// reproduce, or a folder this machine doesn't have, it returns skip, the
+// reason, and makes nothing.
+func conditionRepo(cond string) (dir string, done func(), skip string, err error) {
+	var parent, url string
+	switch {
+	case strings.HasPrefix(cond, "gitdir:"):
+		pat := strings.TrimPrefix(cond, "gitdir:")
+		if !strings.HasSuffix(pat, "/") || strings.ContainsAny(pat, "*?[") ||
+			!(strings.HasPrefix(pat, "~/") || filepath.IsAbs(pat)) {
+			return "", nil, "skipped, can only check a gitdir:<folder>/ condition", nil
+		}
+		// git matches gitdir against the repo's real path, so a repo made
+		// through a symlinked folder must be made at the real one.
+		parent, err = filepath.EvalSymlinks(config.Expand(pat))
+		if errors.Is(err, fs.ErrNotExist) {
+			return "", nil, "no " + config.Collapse(strings.TrimSuffix(config.Expand(pat), "/")) + " here", nil
+		}
+		if err != nil {
+			return "", nil, "", err
+		}
+	case strings.HasPrefix(cond, "hasconfig:remote.*.url:"):
+		pat := strings.TrimPrefix(cond, "hasconfig:remote.*.url:")
+		url = strings.ReplaceAll(strings.ReplaceAll(pat, "**", "dots-doctor/check"), "*", "x")
+		parent = os.TempDir()
+	default:
+		return "", nil, "skipped, can't check this kind of condition", nil
+	}
+	dir, err = os.MkdirTemp(parent, ".dots-doctor-")
+	if err != nil {
+		return "", nil, "", err
+	}
+	done = func() { os.RemoveAll(dir) }
+	git := short.In(dir)
+	if _, err = git.Output("git", "init", "-q"); err == nil && url != "" {
+		_, err = git.Output("git", "remote", "add", "origin", url)
+	}
+	if err != nil {
+		done()
+		return "", nil, "", err
+	}
+	return dir, done, "", nil
+}
+
+// gitValues reads identityKeys with git config --get in dir, adding args
+// (empty for each one git doesn't set).
+func gitValues(dir string, args ...string) map[string]string {
+	vals := map[string]string{}
+	for _, k := range identityKeys {
+		vals[k], _ = short.In(dir).Output("git", append(append([]string{"config"}, args...), "--get", k)...)
+	}
+	return vals
+}
+
+// showKey shortens a signing key for a report line: a path as ~/..., a
+// literal key as its type and first characters.
+func showKey(key string) string {
+	switch {
+	case key == "":
+		return "default"
+	case strings.HasPrefix(key, "~/") || filepath.IsAbs(key):
+		return config.Collapse(config.Expand(key))
+	}
+	f := strings.Fields(strings.TrimPrefix(key, "key::"))
+	if len(f) >= 2 && len(f[1]) > 16 {
+		return f[0] + " " + f[1][:16] + "..."
+	}
+	return key
+}
+
+// publicKey returns the public key file for a signing key path (the path
+// itself when it is a .pub, else <path>.pub) and its contents, or "" when
+// there is none.
+func publicKey(path string) (pubPath, key string) {
+	pubPath = path
+	if !strings.HasSuffix(path, ".pub") {
+		pubPath += ".pub"
+	}
+	b, err := os.ReadFile(pubPath)
+	if err != nil {
+		return "", ""
+	}
+	return pubPath, strings.TrimSpace(string(b))
+}
+
+// keyID is a public key's type and base64 blob, without its comment.
+func keyID(pub string) string {
+	f := strings.Fields(pub)
+	if len(f) < 2 {
+		return pub
+	}
+	return f[0] + " " + f[1]
+}
+
+// githubSigningKeys lists the SSH signing keys on the gh account; ok is false
+// when gh is missing or fails, and then nothing is said about registration.
+// A var so tests never reach the network.
+var githubSigningKeys = func() (keys []string, ok bool) {
+	if !run.Has("gh") {
+		return nil, false
+	}
+	out, err := run.Runner{Timeout: 5 * time.Second}.Output("gh", "api", "--paginate", "user/ssh_signing_keys", "--jq", ".[].key")
+	if err != nil {
+		return nil, false
+	}
+	for _, k := range strings.Split(out, "\n") {
+		if k != "" {
+			keys = append(keys, k)
+		}
+	}
+	return keys, true
 }
 
 // gitKeys lists the keys git config --list --name-only prints for args

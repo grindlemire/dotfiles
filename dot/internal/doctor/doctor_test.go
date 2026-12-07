@@ -158,3 +158,94 @@ func TestDotsCopies(t *testing.T) {
 		t.Errorf("one copy: %q", got)
 	}
 }
+
+// TestIdentities: each per-org identity is checked in a repo where its
+// includeIf holds. A [user] in ~/.gitconfig, which git reads after
+// everything in ~/.config/git/config, wins over the org's email: the bug
+// this check is for.
+func TestIdentities(t *testing.T) {
+	home := runtest.FakeHome(t)
+	tmp := t.TempDir()
+	t.Setenv("TMPDIR", tmp)
+	h := func(p string) string { return filepath.Join(home, p) }
+	runtest.Write(t, h(".config/git/config"), "[include]\n\tpath = ~/.config/git/identity\n[include]\n\tpath = ~/.config/git/orgs.gitconfig\n")
+	runtest.Write(t, h(".config/git/identity"), "[user]\n\temail = me@example.com\n")
+	runtest.Write(t, h(".config/git/orgs.gitconfig"), `[includeIf "gitdir:~/code/acme/"]
+	path = ~/.config/git/acme.gitconfig
+[includeIf "hasconfig:remote.*.url:git@github.com:acme/**"]
+	path = ~/.config/git/acme.gitconfig
+[includeIf "gitdir:~/code/gone/"]
+	path = ~/.config/git/acme.gitconfig
+[include]
+	path = ~/.config/git/allowed_signers.gitconfig
+`)
+	runtest.Write(t, h(".config/git/acme.gitconfig"), "[user]\n\temail = me@acme.example\n[include]\n\tpath = ~/.config/git/acme.key.gitconfig\n")
+	runtest.Write(t, h(".config/git/acme.key.gitconfig"), "[user]\n\tsigningkey = ~/.ssh/acme.pub\n[core]\n\tsshCommand = ssh -i ~/.ssh/acme -o IdentitiesOnly=yes\n")
+	runtest.Write(t, h(".ssh/acme.pub"), "ssh-ed25519 AAAAacme me@acme.example\n")
+	runtest.Must(t, os.MkdirAll(h("code/acme"), 0o755))
+
+	ghCalls := 0
+	ghKeys := []string{"ssh-ed25519 AAAAacme other-comment"}
+	old := githubSigningKeys
+	githubSigningKeys = func() ([]string, bool) { ghCalls++; return ghKeys, true }
+	t.Cleanup(func() { githubSigningKeys = old })
+
+	check := func() string {
+		t.Helper()
+		ghCalls = 0
+		var out strings.Builder
+		checkIdentities(&Report{out: &out})
+		if ghCalls > 1 {
+			t.Errorf("gh asked %d times in one run", ghCalls)
+		}
+		return out.String()
+	}
+
+	want := "ok    git identity acme (gitdir:~/code/acme/): me@acme.example, signing key ~/.ssh/acme.pub\n" +
+		"ok    git identity acme (hasconfig:remote.*.url:git@github.com:acme/**): me@acme.example, signing key ~/.ssh/acme.pub\n" +
+		"ok    git identity acme (gitdir:~/code/gone/): no ~/code/gone here\n"
+	if got := check(); got != want {
+		t.Errorf("clean:\n%s\nwant:\n%s", got, want)
+	}
+
+	ghKeys = nil
+	if got := check(); strings.Count(got, "not registered on GitHub as a signing key: gh ssh-key add ~/.ssh/acme.pub --type signing") != 2 {
+		t.Errorf("unregistered key:\n%s", got)
+	}
+	ghKeys = []string{"ssh-ed25519 AAAAacme"}
+
+	runtest.Write(t, h(".gitconfig"), "[user]\n\temail = me@example.com\n")
+	got := check()
+	if n := strings.Count(got, "warn  git identity acme ("); n != 2 {
+		t.Errorf("want both conditions to warn, got %d:\n%s", n, got)
+	}
+	if !strings.Contains(got, "commits use me@example.com, not me@acme.example") || !strings.Contains(got, "git config --show-origin --get-all user.email") {
+		t.Errorf("override not explained:\n%s", got)
+	}
+	runtest.Must(t, os.Remove(h(".gitconfig")))
+
+	if _, err := os.Stat(h("code/gone")); !os.IsNotExist(err) {
+		t.Errorf("the missing folder was created (%v)", err)
+	}
+	for _, dir := range []string{h("code/acme"), tmp} {
+		if left, _ := os.ReadDir(dir); len(left) > 0 {
+			t.Errorf("left behind in %s: %v", dir, left)
+		}
+	}
+}
+
+// TestIdentitiesNone: no orgs.gitconfig, nothing to say; one without
+// includeIf lines, one ok line.
+func TestIdentitiesNone(t *testing.T) {
+	home := runtest.FakeHome(t)
+	var out strings.Builder
+	checkIdentities(&Report{out: &out})
+	if out.String() != "" {
+		t.Errorf("no orgs.gitconfig: %q", out.String())
+	}
+	runtest.Write(t, filepath.Join(home, ".config/git/orgs.gitconfig"), "[include]\n\tpath = ~/.config/git/allowed_signers.gitconfig\n")
+	checkIdentities(&Report{out: &out})
+	if got := out.String(); got != "ok    git identities: ~/.config/git/orgs.gitconfig has no per-org identities\n" {
+		t.Errorf("no includeIf: %q", got)
+	}
+}
