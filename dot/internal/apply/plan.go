@@ -340,8 +340,28 @@ func safe(st StatusLine, m Managed, in planInput) bool {
 		if err != nil {
 			return false
 		}
-		if strings.HasSuffix(srcBase, ".tmpl") || strings.HasPrefix(srcBase, "symlink_") {
-			if in.intended == nil || strings.HasPrefix(srcBase, "symlink_") {
+		if strings.HasPrefix(srcBase, "symlink_") {
+			// A copy of the file the link will point to (chezmoi cat prints
+			// the link's destination).
+			if in.intended == nil {
+				return false
+			}
+			dest, ok := in.intended(st.Target)
+			if !ok {
+				return false
+			}
+			d := strings.TrimSpace(string(dest))
+			if d == "" {
+				return false
+			}
+			if !filepath.IsAbs(d) {
+				d = filepath.Join(filepath.Dir(st.Target), d)
+			}
+			want, err := os.ReadFile(d)
+			return err == nil && bytes.Equal(have, want)
+		}
+		if strings.HasSuffix(srcBase, ".tmpl") {
+			if in.intended == nil {
 				return false
 			}
 			want, ok := in.intended(st.Target)

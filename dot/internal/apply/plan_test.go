@@ -78,6 +78,13 @@ func TestDecide(t *testing.T) {
 	write(t, h(".edited"), "chezmoi wrote this, then the user edited it\n")
 	write(t, s("dot_tmpl.tmpl"), "{{ .x }}\n")
 	write(t, h(".tmpl"), "rendered\n")
+	// symlink_ sources: a real file identical to the link's destination is
+	// fine; a different one is the user's.
+	write(t, filepath.Join(repo, "shared/tool.lua"), "same lua\n")
+	write(t, s("symlink_dot_slink.tmpl"), "{{ .dest }}\n")
+	write(t, h(".slink"), "same lua\n")
+	write(t, s("symlink_dot_slinkdiff.tmpl"), "{{ .dest }}\n")
+	write(t, h(".slinkdiff"), "my lua\n")
 	write(t, s("dot_foreign"), "f\n")
 	write(t, h("elsewhere"), "x")
 	must(t, os.Symlink(h("elsewhere"), h(".foreign")))
@@ -121,6 +128,8 @@ func TestDecide(t *testing.T) {
 	add(".written", "dot_written")
 	add(".edited", "dot_edited")
 	add(".tmpl", "dot_tmpl.tmpl")
+	add(".slink", "symlink_dot_slink.tmpl")
+	add(".slinkdiff", "symlink_dot_slinkdiff.tmpl")
 	add(".foreign", "dot_foreign")
 	add(".config/tool", "dot_config/tool")
 	add(".config/tool/conf", "dot_config/tool/conf")
@@ -145,6 +154,8 @@ func TestDecide(t *testing.T) {
 		{' ', 'M', h(".written")},
 		{'M', 'M', h(".edited")},
 		{' ', 'M', h(".tmpl")},
+		{' ', 'M', h(".slink")},
+		{' ', 'M', h(".slinkdiff")},
 		{' ', 'M', h(".foreign")},
 		{' ', 'M', h(".config/tool")},
 		{' ', 'A', h(".config/tool/conf")},
@@ -177,8 +188,11 @@ func TestDecide(t *testing.T) {
 		repos: fsx.NewRepos(repo),
 		home:  home,
 		intended: func(target string) ([]byte, bool) {
-			if target == h(".tmpl") {
+			switch target {
+			case h(".tmpl"):
 				return []byte("rendered"), true
+			case h(".slink"), h(".slinkdiff"):
+				return []byte(filepath.Join(repo, "shared/tool.lua") + "\n"), true
 			}
 			return nil, false
 		},
@@ -187,7 +201,7 @@ func TestDecide(t *testing.T) {
 	for _, st := range p.Steps {
 		applied = append(applied, config.Collapse(st.Target))
 	}
-	wantApplied := []string{"~/setup.sh", "~/.new", "~/.same", "~/.legacy", "~/.written", "~/.tmpl", "~/.ssh", "~/.settings", "~/.forced", "~/.wlink", "~/.legacymod"}
+	wantApplied := []string{"~/setup.sh", "~/.new", "~/.same", "~/.legacy", "~/.written", "~/.tmpl", "~/.slink", "~/.ssh", "~/.settings", "~/.forced", "~/.wlink", "~/.legacymod"}
 	if !reflect.DeepEqual(applied, wantApplied) {
 		t.Errorf("applied:\n got %v\nwant %v", applied, wantApplied)
 	}
@@ -195,15 +209,15 @@ func TestDecide(t *testing.T) {
 	for _, sk := range p.Skips {
 		skipped = append(skipped, config.Collapse(sk))
 	}
-	wantSkipped := []string{"~/.mine", "~/.edited", "~/.foreign", "~/.config/tool", "~/.exact", "~/.stale", "~/.shared", "~/.linked"}
+	wantSkipped := []string{"~/.mine", "~/.edited", "~/.slinkdiff", "~/.foreign", "~/.config/tool", "~/.exact", "~/.stale", "~/.shared", "~/.linked"}
 	if !reflect.DeepEqual(skipped, wantSkipped) {
 		t.Errorf("skipped:\n got %v\nwant %v", skipped, wantSkipped)
 	}
 	if want := []string{h(".config/tool/conf"), h(".linked/settings")}; !reflect.DeepEqual(p.Hidden, want) {
 		t.Errorf("hidden = %v, want the children of the skipped folders %v", p.Hidden, want)
 	}
-	if c, sc := p.Counts(); c != 8 || sc != 3 {
-		t.Errorf("Counts = %d, %d; want 8, 3", c, sc)
+	if c, sc := p.Counts(); c != 9 || sc != 3 {
+		t.Errorf("Counts = %d, %d; want 9, 3", c, sc)
 	}
 	wantLine := "skip: ~/.shared is a link to ~/Sync/shared, outside the dotfiles; dots apply --force ~/.shared would replace the link with a file"
 	if got := p.SkipLine(h(".shared")); got != wantLine {
