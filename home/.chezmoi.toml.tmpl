@@ -4,14 +4,20 @@
   on the prompt text, so each prompt text is exactly its data key.
     gui          does this machine have a desktop for GUI apps
     profile      full or corp
-    signing_key  SSH public key for git signing, blank to skip
+    signing_key  SSH public key for git signing, blank to skip (default: the
+                 user.signingkey git already has)
     name, email  git identity
+    extras       also install the tools in mise's conf.d/20-extras.toml
+                 (default yes on macOS, no elsewhere)
 */ -}}
 {{- $gui := promptBoolOnce . "gui" "gui" -}}
 {{- $profile := promptStringOnce . "profile" "profile" "full" -}}
-{{- $signingKey := promptStringOnce . "signing_key" "signing_key" "" -}}
+{{- /* The default is the signing key git already uses here, if any. */ -}}
+{{- $gitKey := output "sh" "-c" "exec 2>/dev/null; cd \"$HOME\" && git config --get user.signingkey || true" | trim -}}
+{{- $signingKey := promptStringOnce . "signing_key" "signing_key" $gitKey -}}
 {{- $name := promptStringOnce . "name" "name" "grindlemire" -}}
 {{- $email := promptStringOnce . "email" "email" "grindlemire@gmail.com" -}}
+{{- $extras := promptBoolOnce . "extras" "extras" (eq .chezmoi.os "darwin") -}}
 {{- $omarchy := false -}}
 {{- if and (eq .chezmoi.os "linux") (stat (joinPath .chezmoi.homeDir ".local/share/omarchy")) -}}
 {{-   $omarchy = true -}}
@@ -26,3 +32,4 @@ mode = "symlink"
   signing_key = {{ $signingKey | quote }}
   name = {{ $name | quote }}
   email = {{ $email | quote }}
+  extras = {{ $extras }}
