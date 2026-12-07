@@ -5,7 +5,9 @@
 # home/.chezmoidata/claude.yaml that are missing, plus the trial plugin in
 # the tc/tcx test sandboxes. Never removes or changes an existing one. Lists
 # what it would add and asks once, unless DOT_YES=1; without a terminal to
-# ask on, it says so and skips.
+# ask on, it says so and skips. Marketplaces and plugins wait while Claude Code
+# is running, because every open session would ask to reload its plugins;
+# DOTS_CLAUDE_PLUGINS_NOW=1 adds them anyway.
 # Re-runs when the list changes: {{ .claude | toJson | sha256sum }}
 # and after a run that skipped (the time of its marker): {{ with stat $pending }}{{ .modTime }}{{ end }}
 set -uo pipefail
@@ -27,7 +29,7 @@ ask() {
   local reply
   read -r -p "$1 [y/N] " reply
   [[ $reply == [yY]* ]] && return 0
-  clear_pending
+  [ ${#later[@]} -eq 0 ] && clear_pending
   echo "claude: skipped; to add them later, run the commands listed above"
   return 1
 }
@@ -38,8 +40,17 @@ if ! command -v claude >/dev/null 2>&1; then
 fi
 
 # What is missing: a description and a command for each.
-todo=() cmds=()
+todo=() cmds=() later=()
 want() { todo+=("$1"); cmds+=("$2"); }
+# A marketplace or user plugin: every open Claude Code session asks to reload
+# its plugins when one is added, so these wait while claude is running.
+want_plugin() {
+  if [ "${DOTS_CLAUDE_PLUGINS_NOW:-}" != 1 ] && pgrep -x claude >/dev/null 2>&1; then
+    later+=("$1"$'\n    '"$2")
+  else
+    want "$1" "$2"
+  fi
+}
 
 # Marketplaces and plugins already there, as JSON (no jq needed: grep for
 # the exact quoted name).
@@ -48,14 +59,14 @@ have_plugins="$(claude plugin list --json 2>/dev/null)"
 
 {{ range .claude.marketplaces -}}
 if ! grep -qF '"name": {{ .name | toJson }}' <<<"$have_markets"; then
-  want {{ printf "marketplace %s (%s)" .name .source | replace "'" "'\\''" | printf "'%s'" }} {{ printf "claude plugin marketplace add %s" (.source | squote) | replace "'" "'\\''" | printf "'%s'" }}
+  want_plugin {{ printf "marketplace %s (%s)" .name .source | replace "'" "'\\''" | printf "'%s'" }} {{ printf "claude plugin marketplace add %s" (.source | squote) | replace "'" "'\\''" | printf "'%s'" }}
 fi
 {{ end -}}
 
 {{ range .claude.plugins -}}
 {{- if .enabled -}}
 if ! grep -qF '"id": {{ .id | toJson }}' <<<"$have_plugins"; then
-  want {{ printf "plugin %s" .id | replace "'" "'\\''" | printf "'%s'" }} {{ printf "claude plugin install --scope user %s" (.id | squote) | replace "'" "'\\''" | printf "'%s'" }}
+  want_plugin {{ printf "plugin %s" .id | replace "'" "'\\''" | printf "'%s'" }} {{ printf "claude plugin install --scope user %s" (.id | squote) | replace "'" "'\\''" | printf "'%s'" }}
 fi
 {{ end -}}
 {{- end -}}
@@ -90,8 +101,14 @@ if command -v codex >/dev/null 2>&1 &&
 fi
 {{- end }}
 
+if [ ${#later[@]} -gt 0 ]; then
+  mark_pending
+  echo "claude: Claude Code is running, and adding plugins makes every open session ask to reload them; these wait:"
+  printf '  %s\n' "${later[@]}"
+  echo "  the next dots apply with no Claude session open adds them (or run the commands above, or set DOTS_CLAUDE_PLUGINS_NOW=1)"
+fi
 if [ ${#todo[@]} -eq 0 ]; then
-  clear_pending
+  [ ${#later[@]} -eq 0 ] && clear_pending
   exit 0
 fi
 echo "claude: missing from Claude Code (third-party sources included):"
@@ -107,7 +124,7 @@ done
 if [ $failed = 1 ]; then
   mark_pending
   echo "claude: the next dots apply tries the failed ones again"
-else
+elif [ ${#later[@]} -eq 0 ]; then
   clear_pending
 fi
 exit 0
