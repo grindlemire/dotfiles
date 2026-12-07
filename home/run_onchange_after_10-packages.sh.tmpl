@@ -18,15 +18,15 @@ fi
 # A run that couldn't install (no terminal to ask on, no Homebrew, updates
 # pending, an install failed) touches this marker; its time is rendered into
 # this script, so the script's content changes and the next dots apply runs it
-# again. A run that finishes (installing, or told no) removes it.
+# again.
+# A run that finishes (or is told no) leaves the marker alone: removing it
+# would change this script's content again and run it once more for nothing.
 pending={{ $pending | squote }}
 deferred=0
 on_exit() {
   local rc=$?
   if [ $deferred = 1 ] || [ $rc != 0 ]; then
     mkdir -p "$(dirname "$pending")" && touch "$pending"
-  elif [ -e "$pending" ]; then
-    rm -- "$pending"
   fi
 }
 trap on_exit EXIT

@@ -191,8 +191,10 @@ terminal they list what they would install or add and ask once; otherwise they
 say so, skip and exit 0. Because `run_onchange_` scripts run again only when
 their rendered content changes, a skip (or a failed install) touches
 `~/.cache/dots/pending/<script>` (`$XDG_CACHE_HOME` if set), and the script
-renders that file's modification time, so the next apply runs it again;
-finishing (or the user answering no) removes the marker.
+renders that file's modification time, so the next apply runs it again.
+Finishing (or the user answering no) leaves the marker alone: removing it
+would change the rendered script once more, and the next apply would run it
+again for nothing.
 
 ## Include points (public owns, private fills)
 

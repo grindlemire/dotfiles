@@ -20,12 +20,12 @@ if [ "${DOTS_SKIP_TOOLS:-}" = 1 ]; then
 fi
 
 # A skip touches this marker; its time is rendered into this script, so the
-# script's content changes and the next dots apply runs it again. Installing,
-# or answering no, removes it.
+# script's content changes and the next dots apply runs it again.
+# A run that finishes (or is told no) leaves the marker alone: removing it
+# would change this script's content again and run it once more for nothing.
 pending={{ $pending | squote }}
 later="cd ~ && mise install"
 mark_pending() { mkdir -p "$(dirname "$pending")" && touch "$pending"; }
-clear_pending() { if [ -e "$pending" ]; then rm -- "$pending"; fi; }
 
 ask() {
   [ "${DOT_YES:-}" = 1 ] && return 0
@@ -37,7 +37,6 @@ ask() {
   local reply
   read -r -p "$1 [y/N] " reply
   [[ $reply == [yY]* ]] && return 0
-  clear_pending
   echo "mise: skipped; to install them later, run: $later"
   return 1
 }
@@ -59,5 +58,4 @@ if ! mise install --yes; then
   echo "mise: install failed (see above); the next dots apply tries again"
   exit 1
 fi
-clear_pending
 {{ end -}}

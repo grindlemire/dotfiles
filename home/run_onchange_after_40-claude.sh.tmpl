@@ -13,11 +13,11 @@
 set -uo pipefail
 
 # A skip touches this marker; its time is rendered into this script, so the
-# script's content changes and the next dots apply runs it again. Adding, or
-# answering no, removes it.
+# script's content changes and the next dots apply runs it again.
+# A run that finishes (or is told no) leaves the marker alone: removing it
+# would change this script's content again and run it once more for nothing.
 pending={{ $pending | squote }}
 mark_pending() { mkdir -p "$(dirname "$pending")" && touch "$pending"; }
-clear_pending() { if [ -e "$pending" ]; then rm -- "$pending"; fi; }
 
 ask() {
   [ "${DOT_YES:-}" = 1 ] && return 0
@@ -29,7 +29,6 @@ ask() {
   local reply
   read -r -p "$1 [y/N] " reply
   [[ $reply == [yY]* ]] && return 0
-  [ ${#later[@]} -eq 0 ] && clear_pending
   echo "claude: skipped; to add them later, run the commands listed above"
   return 1
 }
@@ -108,7 +107,6 @@ if [ ${#later[@]} -gt 0 ]; then
   echo "  the next dots apply with no Claude session open adds them (or run the commands above, or set DOTS_CLAUDE_PLUGINS_NOW=1)"
 fi
 if [ ${#todo[@]} -eq 0 ]; then
-  [ ${#later[@]} -eq 0 ] && clear_pending
   exit 0
 fi
 echo "claude: missing from Claude Code (third-party sources included):"
@@ -124,8 +122,6 @@ done
 if [ $failed = 1 ]; then
   mark_pending
   echo "claude: the next dots apply tries the failed ones again"
-elif [ ${#later[@]} -eq 0 ]; then
-  clear_pending
 fi
 exit 0
 {{ end -}}
