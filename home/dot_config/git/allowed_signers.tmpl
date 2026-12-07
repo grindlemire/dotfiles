@@ -1,5 +1,12 @@
 {{- /* Lets git verify signatures made with this machine's signing key. */ -}}
 {{- $key := .signing_key | trim | trimPrefix "key::" -}}
+{{- /* user.signingkey may name the public key file instead (~/.ssh/x.pub). */ -}}
+{{- if hasPrefix "~/" $key -}}
+{{-   $key = joinPath .chezmoi.homeDir (trimPrefix "~/" $key) -}}
+{{- end -}}
+{{- if and (hasPrefix "/" $key) (stat $key) -}}
+{{-   $key = include $key | trim -}}
+{{- end -}}
 {{- if and (eq .profile "full") (regexMatch "^(ssh-|ecdsa-|sk-)" $key) -}}
 {{ .email }} {{ $key }}
 {{ end -}}
