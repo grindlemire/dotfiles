@@ -150,7 +150,13 @@ made; if that fails too, it says where both copies are. `--dry-run` runs the
 checks and prints the steps.
 
 Every skip line for a target in that table that is a regular file ends with
-`; to keep its settings: dots adopt <path>`.
+`; to keep its settings: dots adopt <path>`. `dots init` (full profile),
+after each source's safe apply, offers each such skipped target, one
+question per file, defaulting to no: `Adopt <path>? Its contents move to
+<local file> and keep working, the managed file takes its place, and a copy
+is kept at <path>.before-dots.` It never adopts under `--yes` or without a
+terminal (it says so and names `dots adopt <path>`); under `--dry-run` it
+prints what adopting would do.
 
 The public source shares chezmoi's default config and state, so before its
 `chezmoi init`, `dots init` checks `~/.config/chezmoi/chezmoi.toml`. If it exists

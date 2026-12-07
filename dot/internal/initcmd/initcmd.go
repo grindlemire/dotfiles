@@ -298,7 +298,11 @@ func chezmoiInitApply(o *options, cfg config.Config, repo config.Repo, gui bool)
 			return fmt.Errorf("recording the source in %s: %w", config.Collapse(repo.ChezmoiConfig), err)
 		}
 	}
-	return apply.ApplySource(c, fsx.NewRepos(cfg.RepoDirs()...), nil, o.dryRun, os.Stdout)
+	repos := fsx.NewRepos(cfg.RepoDirs()...)
+	if err := apply.ApplySource(c, repos, nil, o.dryRun, os.Stdout); err != nil {
+		return err
+	}
+	return offerAdopt(o, c, repos)
 }
 
 func initCorp(o *options, cfg config.Config) error {
