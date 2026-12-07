@@ -5,6 +5,7 @@ package main
 import (
 	"fmt"
 	"os"
+	"runtime/debug"
 	"sort"
 
 	"github.com/grindlemire/dotfiles/dot/internal/add"
@@ -25,6 +26,39 @@ import (
 
 // version is set at release time with -ldflags "-X main.version=...".
 var version = "dev"
+
+// versionString is the release version, or for a build from a clone (go
+// install ./cmd/dots) "dev" with the commit it was built from, plus "-dirty"
+// when the clone had uncommitted changes.
+func versionString() string {
+	if version != "dev" {
+		return version
+	}
+	info, ok := debug.ReadBuildInfo()
+	if !ok {
+		return version
+	}
+	var rev string
+	dirty := false
+	for _, s := range info.Settings {
+		switch s.Key {
+		case "vcs.revision":
+			rev = s.Value
+		case "vcs.modified":
+			dirty = s.Value == "true"
+		}
+	}
+	if rev == "" {
+		return version
+	}
+	if len(rev) > 7 {
+		rev = rev[:7]
+	}
+	if dirty {
+		rev += "-dirty"
+	}
+	return version + " (" + rev + ")"
+}
 
 type command struct {
 	run  func(args []string) int
@@ -58,7 +92,7 @@ func run(args []string) int {
 		return 0
 	}
 	if args[0] == "version" || args[0] == "--version" {
-		fmt.Println("dots", version)
+		fmt.Println("dots", versionString())
 		return 0
 	}
 	cmd, ok := commands[args[0]]
