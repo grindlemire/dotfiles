@@ -32,7 +32,13 @@ type Runner struct {
 	Err    io.Writer // where streamed stderr goes (default os.Stderr)
 	// Timeout kills the command after this long; zero means no limit.
 	Timeout time.Duration
+	// OwnGroup runs the command in a process group of its own (Unix), so it
+	// can't prompt on the terminal; Timeout then kills the whole group.
+	OwnGroup bool
 }
+
+// ErrTimeout is Try's error for a command that ran out of time.
+var ErrTimeout = errors.New("timed out")
 
 func (r Runner) out() io.Writer {
 	if r.Out != nil {
@@ -71,6 +77,10 @@ func (r Runner) cmd(name string, args ...string) (*exec.Cmd, context.CancelFunc)
 	}
 	c := exec.CommandContext(ctx, path, args...)
 	c.Dir = r.Dir
+	if r.OwnGroup {
+		ownGroup(c)
+		c.WaitDelay = time.Second // don't wait long on a killed group
+	}
 	if len(r.Env) > 0 {
 		c.Env = append(os.Environ(), r.Env...)
 	}
@@ -139,6 +149,20 @@ func (r Runner) Quiet(name string, args ...string) bool {
 	c, cancel := r.cmd(name, args...)
 	defer cancel()
 	return c.Run() == nil
+}
+
+// Try runs a command, discarding its output, and returns nil when it
+// succeeded, ErrTimeout when it ran out of time, or its error. It runs even
+// under DryRun.
+func (r Runner) Try(name string, args ...string) error {
+	start := time.Now()
+	c, cancel := r.cmd(name, args...)
+	defer cancel()
+	err := c.Run()
+	if err != nil && r.Timeout > 0 && time.Since(start) >= r.Timeout {
+		return ErrTimeout
+	}
+	return err
 }
 
 // Output runs a read-only command with the default Runner.
