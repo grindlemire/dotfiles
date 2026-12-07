@@ -72,7 +72,7 @@ func TestInitOffersAdopt(t *testing.T) {
 		t.Helper()
 		run.StdinIsTerminal = func() bool { return tty }
 		asked = nil
-		out, err := captureStdout(t, func() error { return chezmoiInitApply(o, cfg, cfg.PublicRepo(), false) })
+		out, err := captureStdout(t, func() error { _, err := chezmoiInitApply(o, cfg, cfg.PublicRepo(), false); return err })
 		if err != nil {
 			t.Fatalf("chezmoiInitApply: %v\n%s", err, out)
 		}
@@ -213,10 +213,10 @@ mode = "symlink"
 	}
 }
 
-// TestInitSaysWhyNoAdopt: when the safe apply fails (here a script), dots
-// init doesn't offer to adopt, and says so for each config it would have
-// offered.
-func TestInitSaysWhyNoAdopt(t *testing.T) {
+// TestInitAdoptsDespiteFailingScript: a failing run_ script doesn't stop dots
+// init from offering to adopt (the files were applied; scripts run after
+// every source's files), but init still exits 1.
+func TestInitAdoptsDespiteFailingScript(t *testing.T) {
 	home := runtest.FakeHome(t)
 	toolsPath(t)
 	t.Setenv("TMPDIR", t.TempDir()) // chezmoi writes its scripts there
@@ -224,7 +224,7 @@ func TestInitSaysWhyNoAdopt(t *testing.T) {
 	remote.Commit(t, ".chezmoiroot", "home\n")
 	remote.Commit(t, "home/.chezmoi.toml.tmpl", "mode = \"symlink\"\n")
 	remote.Commit(t, "home/dot_config/git/config", "[pull]\n\tff = only\n")
-	remote.Commit(t, "home/run_after_fail.sh", "#!/bin/sh\nexit 3\n")
+	remote.Commit(t, "home/run_after_fail.sh", "#!/bin/sh\necho script-ran\nexit 3\n")
 	runtest.Write(t, filepath.Join(home, ".config/git/config"), "[user]\n\tname = Me\n")
 
 	asked := fakeTerminal(t, true)
@@ -236,10 +236,11 @@ func TestInitSaysWhyNoAdopt(t *testing.T) {
 	if code != 1 {
 		t.Fatalf("dots init exited %d, want 1\n%s", code, out)
 	}
-	if len(*asked) > 0 {
-		t.Errorf("asked after a failed apply: %q", *asked)
+	if len(*asked) != 1 || !strings.HasPrefix((*asked)[0], "Adopt ~/.config/git/config?") {
+		t.Errorf("questions: %q\n%s", *asked, out)
 	}
-	if !strings.Contains(out, "~/.config/git/config: not offered for adopting: the apply failed; once dots apply works, dots adopt ~/.config/git/config keeps its settings") {
-		t.Errorf("no reason given for not offering adopt:\n%s", out)
+	adopted, ran := strings.Index(out, "adopted ~/.config/git/config:"), strings.Index(out, "script-ran")
+	if adopted < 0 || ran < 0 || adopted > ran {
+		t.Errorf("want the adopt, then the script:\n%s", out)
 	}
 }

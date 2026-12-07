@@ -370,3 +370,35 @@ func TestForeignChezmoi(t *testing.T) {
 	}
 	readIs(t, chezmoiToml, "x = 1\n")
 }
+
+// TestScriptsRunAfterAllFiles: a public script that reads a private file sees
+// it applied. dots applies every source's files before any source's scripts,
+// as 20-mise.sh's mise install reads the private mise conf.d.
+func TestScriptsRunAfterAllFiles(t *testing.T) {
+	if _, ok := run.Look("chezmoi"); !ok {
+		t.Skip("chezmoi not found on PATH or in $DOT_CHEZMOI")
+	}
+	home := fakeHome(t)
+	_, clone := fixtureSource(t, home, map[string]string{
+		"run_onchange_after_read.sh": "#!/bin/sh\ncat \"$HOME/.private-tool.toml\" >> \"$HOME/.seen\"\n",
+	})
+	private := filepath.Join(home, "dotfiles-private")
+	write(t, filepath.Join(private, ".chezmoiroot"), "home\n")
+	write(t, filepath.Join(private, "home", ".chezmoi.toml.tmpl"), "mode = \"symlink\"\n")
+	write(t, filepath.Join(private, "home", "dot_private-tool.toml"), "private=1\n")
+
+	cfg := config.Defaults("acme")
+	cfg.PublicDir = clone
+	cfg.PrivateDir = private
+	for _, repo := range cfg.Repos() {
+		if err := NewChezmoi(cfg, repo, true).Stream("init", "--no-tty"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	out := applyOut(t, cfg, Options{})
+	readIs(t, filepath.Join(home, ".seen"), "private=1\n")
+	files, scripts := strings.Index(out, "dotfiles-private: applied 1 change"), strings.Index(out, "dotfiles: ran 1 script")
+	if files < 0 || scripts < 0 || files > scripts {
+		t.Errorf("want the private files, then the public script:\n%s", out)
+	}
+}

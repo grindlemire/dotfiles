@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/grindlemire/dotfiles/dot/internal/config"
@@ -60,11 +61,14 @@ var dependents = []struct {
 		"it would split git config --global writes away from the existing ~/.config/git/config"},
 }
 
-// Targets lists the targets to pass to chezmoi apply.
-func (p *Plan) Targets() []string {
-	t := make([]string, len(p.Steps))
-	for i, s := range p.Steps {
-		t[i] = s.Target
+// Targets lists the targets to pass to chezmoi apply, in plan order: all of
+// them, or only those of the given kinds.
+func (p *Plan) Targets(kinds ...Kind) []string {
+	var t []string
+	for _, s := range p.Steps {
+		if len(kinds) == 0 || slices.Contains(kinds, s.Kind) {
+			t = append(t, s.Target)
+		}
 	}
 	return t
 }

@@ -201,13 +201,27 @@ func initFull(o *options, cfg config.Config) error {
 	if o.dryRun {
 		defer tempChezmoi(repos)()
 	}
+	// Files first for every source (offering dots adopt for each), then the
+	// scripts: a script may read either source's files, as mise install
+	// reads the private mise conf.d.
 	failed := false
+	var applied []apply.Applied
 	for _, repo := range repos {
-		if err := chezmoiInitApply(o, cfg, repo, gui); err != nil {
+		a, err := chezmoiInitApply(o, cfg, repo, gui)
+		if a.Plan != nil {
+			applied = append(applied, a)
+		}
+		if err != nil {
 			if err != errReported {
 				fmt.Printf("%s: %v\n", repo.Name, err)
 				fmt.Printf("%s: nothing applied, so dots adopt isn't offered either; fix the error and run dots init again\n", repo.Name)
 			}
+			failed = true
+		}
+	}
+	for _, a := range applied {
+		if err := a.RunScripts(o.dryRun, os.Stdout); err != nil {
+			fmt.Printf("%s: %v\n", a.C.Repo.Name, err)
 			failed = true
 		}
 	}
@@ -248,23 +262,26 @@ func guessGUI() bool {
 }
 
 // chezmoiInitApply runs chezmoi init for the source (generating its config
-// from .chezmoi.toml.tmpl, keeping answers already given) and then the safe
-// apply. Under --dry-run chezmoi init writes to a copy of the config and
-// state in a temporary folder, so the plan can be shown and nothing changes.
-func chezmoiInitApply(o *options, cfg config.Config, repo config.Repo, gui bool) error {
+// from .chezmoi.toml.tmpl, keeping answers already given), applies its files
+// safely and offers dots adopt for the files it skipped. The caller runs the
+// scripts of every source afterwards, through the returned Applied (its Plan
+// is nil when there is nothing to run). Under --dry-run chezmoi init writes
+// to a copy of the config and state in a temporary folder, so the plan can be
+// shown and nothing changes.
+func chezmoiInitApply(o *options, cfg config.Config, repo config.Repo, gui bool) (apply.Applied, error) {
 	if !run.IsRepo(repo.Dir) {
 		if o.dryRun {
 			fmt.Printf("%s: not cloned yet; can't show the plan\n", repo.Name)
-			return nil
+			return apply.Applied{}, nil
 		}
-		return fmt.Errorf("not cloned at %s", config.Collapse(repo.Dir))
+		return apply.Applied{}, fmt.Errorf("not cloned at %s", config.Collapse(repo.Dir))
 	}
 	if !run.Has("chezmoi") {
 		if o.dryRun {
 			fmt.Printf("%s: can't show the plan without chezmoi; installing chezmoi is the first change, and a dry run after that shows the rest\n", repo.Name)
-			return nil
+			return apply.Applied{}, nil
 		}
-		return fmt.Errorf("chezmoi isn't installed")
+		return apply.Applied{}, fmt.Errorf("chezmoi isn't installed")
 	}
 	// The public source shares chezmoi's default config and state: never
 	// take them over from another chezmoi setup without --force.
@@ -272,10 +289,10 @@ func chezmoiInitApply(o *options, cfg config.Config, repo config.Repo, gui bool)
 	if !repo.Private {
 		if err := apply.CheckPublicChezmoi(cfg); err != nil {
 			if !o.force {
-				return err
+				return apply.Applied{}, err
 			}
 			if err := apply.MovePublicChezmoiAside(o.dryRun, os.Stdout); err != nil {
-				return err
+				return apply.Applied{}, err
 			}
 			movedAside = true
 		}
@@ -283,30 +300,31 @@ func chezmoiInitApply(o *options, cfg config.Config, repo config.Repo, gui bool)
 	if o.dryRun {
 		tmp, err := os.MkdirTemp("", "dots-init-")
 		if err != nil {
-			return err
+			return apply.Applied{}, err
 		}
 		defer os.RemoveAll(tmp) // made by us just now
 		if err := dryRunCopies(&repo, tmp, !movedAside); err != nil {
-			return err
+			return apply.Applied{}, err
 		}
 	}
 	c := apply.NewChezmoi(cfg, repo, o.yes)
 	c.Env = append(c.Env, "DOT_GUI="+strconv.FormatBool(gui))
 	if err := c.Stream(initArgs(o, cfg, gui, run.StdinIsTerminal())...); err != nil {
-		return fmt.Errorf("chezmoi init: %w", err)
+		return apply.Applied{}, fmt.Errorf("chezmoi init: %w", err)
 	}
 	if !repo.Private && !o.dryRun {
 		if err := apply.RecordPublicSource(cfg); err != nil {
-			return fmt.Errorf("recording the source in %s: %w", config.Collapse(repo.ChezmoiConfig), err)
+			return apply.Applied{}, fmt.Errorf("recording the source in %s: %w", config.Collapse(repo.ChezmoiConfig), err)
 		}
 	}
 	repos := fsx.NewRepos(cfg.RepoDirs()...)
-	if err := apply.ApplySource(c, repos, nil, o.dryRun, os.Stdout); err != nil {
+	a, err := apply.ApplyFiles(c, repos, nil, o.dryRun, os.Stdout)
+	if err != nil {
 		fmt.Printf("%s: %v\n", repo.Name, err)
-		adoptSkipped(c, repos, "the apply failed")
-		return errReported
+		adoptSkipped(c, repos, "applying its files failed")
+		return apply.Applied{}, errReported
 	}
-	return offerAdopt(o, c, repos)
+	return a, offerAdopt(o, c, repos)
 }
 
 // initArgs is the chezmoi init command line. chezmoi may prompt only in a

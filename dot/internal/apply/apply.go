@@ -85,9 +85,12 @@ func Main(args []string) int {
 	return 0
 }
 
-// Run applies the sources (public, then private) per opts. A missing private
-// clone is reported, not an error. On a corp machine it re-links the corp
-// files instead.
+// Run applies the sources per opts in two passes: every source's files
+// (public, then private), then every source's run_ scripts. A script may read
+// files from either source (20-mise.sh runs mise install, which reads the
+// private mise conf.d too), so it runs only once all the files are current. A
+// missing private clone is reported, not an error. On a corp machine it
+// re-links the corp files instead.
 func Run(cfg config.Config, opts Options) error {
 	out := opts.Out
 	if out == nil {
@@ -104,6 +107,7 @@ func Run(cfg config.Config, opts Options) error {
 	force := forceSet(opts.Force)
 	repos := fsx.NewRepos(cfg.RepoDirs()...)
 	var failed []string
+	var applied []Applied
 	for _, repo := range cfg.Repos() {
 		if (repo.Private && opts.PublicOnly) || (!repo.Private && opts.PrivateOnly) {
 			continue
@@ -120,9 +124,18 @@ func Run(cfg config.Config, opts Options) error {
 			failed = append(failed, repo.Name)
 			continue
 		}
-		if err := ApplySource(c, repos, force, opts.DryRun, out); err != nil {
+		a, err := ApplyFiles(c, repos, force, opts.DryRun, out)
+		if err != nil {
 			fmt.Fprintf(out, "%s: %v\n", repo.Name, err)
 			failed = append(failed, repo.Name)
+			continue
+		}
+		applied = append(applied, a)
+	}
+	for _, a := range applied {
+		if err := a.RunScripts(opts.DryRun, out); err != nil {
+			fmt.Fprintf(out, "%s: %v\n", a.C.Repo.Name, err)
+			failed = append(failed, a.C.Repo.Name)
 		}
 	}
 	if len(failed) > 0 {
@@ -131,13 +144,23 @@ func Run(cfg config.Config, opts Options) error {
 	return nil
 }
 
-// ApplySource makes the safe plan for one source and applies it (or, under
-// dryRun, prints it: the skips, the scripts that would run and chezmoi diff).
-func ApplySource(c Chezmoi, repos fsx.Repos, force map[string]bool, dryRun bool, out io.Writer) error {
+// Applied is a source whose files ApplyFiles applied; RunScripts runs the
+// scripts its plan holds.
+type Applied struct {
+	C    Chezmoi
+	Plan *Plan
+}
+
+// ApplyFiles makes the safe plan for one source and applies its files,
+// folders, links and modify_ targets, leaving its run_ scripts for
+// RunScripts. Under dryRun it prints the whole plan instead (the skips, the
+// scripts that would run and chezmoi diff) and changes nothing.
+func ApplyFiles(c Chezmoi, repos fsx.Repos, force map[string]bool, dryRun bool, out io.Writer) (Applied, error) {
 	plan, err := MakePlan(c, repos, force)
 	if err != nil {
-		return err
+		return Applied{}, err
 	}
+	a := Applied{C: c, Plan: plan}
 	name := c.Repo.Name
 	for _, s := range plan.Skips {
 		fmt.Fprintln(out, plan.SkipLine(s))
@@ -145,11 +168,11 @@ func ApplySource(c Chezmoi, repos fsx.Repos, force map[string]bool, dryRun bool,
 	if len(plan.Hidden) > 0 {
 		fmt.Fprintf(out, "%s: also skipped %d target(s) inside the skipped folders above\n", name, len(plan.Hidden))
 	}
-	changes, scripts := plan.Counts()
 	if len(plan.Steps) == 0 {
 		fmt.Fprintf(out, "%s: up to date\n", name)
-		return nil
+		return a, nil
 	}
+	changes, scripts := plan.Counts()
 	if dryRun {
 		fmt.Fprintf(out, "%s: would %s:\n", name, summary("apply", "run", changes, scripts))
 		var entries []string
@@ -161,25 +184,44 @@ func ApplySource(c Chezmoi, repos fsx.Repos, force map[string]bool, dryRun bool,
 			}
 		}
 		if len(entries) == 0 {
-			return nil
+			return a, nil
 		}
 		diff, err := c.Output(append([]string{"diff", "--no-pager", "--recursive=false"}, entries...)...)
 		if err != nil {
-			return err
+			return a, err
 		}
 		if diff != "" {
 			fmt.Fprintln(out, diff)
 		}
+		return a, nil
+	}
+	files := plan.Targets(KindEntry, KindModify)
+	if len(files) == 0 {
+		return a, nil
+	}
+	if err := ApplyTargets(c, files...); err != nil {
+		return a, err
+	}
+	modifies := len(files) - changes
+	if changes == 0 {
+		fmt.Fprintf(out, "%s: up to date (%s)\n", name, summary("", "ran", 0, modifies))
+	} else {
+		fmt.Fprintf(out, "%s: %s\n", name, summary("applied", "ran", changes, modifies))
+	}
+	return a, nil
+}
+
+// RunScripts runs the run_ scripts in the plan ApplyFiles made. Under dryRun
+// ApplyFiles already listed them, so it does nothing.
+func (a Applied) RunScripts(dryRun bool, out io.Writer) error {
+	scripts := a.Plan.Targets(KindScript)
+	if dryRun || len(scripts) == 0 {
 		return nil
 	}
-	if err := ApplyTargets(c, plan.Targets()...); err != nil {
+	if err := ApplyTargets(a.C, scripts...); err != nil {
 		return err
 	}
-	if changes == 0 {
-		fmt.Fprintf(out, "%s: up to date (%s)\n", name, summary("", "ran", 0, scripts))
-	} else {
-		fmt.Fprintf(out, "%s: %s\n", name, summary("applied", "ran", changes, scripts))
-	}
+	fmt.Fprintf(out, "%s: %s\n", a.C.Repo.Name, summary("", "ran", 0, len(scripts)))
 	return nil
 }
 

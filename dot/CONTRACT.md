@@ -45,11 +45,13 @@ chezmoi data keys, set by `home/.chezmoi.toml.tmpl` in each source:
 | `.profile` | `full` / `corp` | `promptStringOnce`; dots passes `--promptString profile=<v>` (corp never runs chezmoi, so in practice always `full`) |
 | `.signing_key` | string, may be empty | public source only: `promptStringOnce` (SSH public key for git signing, blank to skip), defaulting to the `user.signingkey` git already has on the machine; dots never sets it, so when chezmoi mustn't prompt (see below) it keeps that default |
 | `.extras` | bool | public source only: `promptBoolOnce`, default yes on macOS and no elsewhere; links `~/.config/mise/conf.d/20-extras.toml` (tools only some machines want). A config written before this key existed counts as that default |
-| `.name`, `.email` | string | public source only: `promptStringOnce` (git identity; defaults `grindlemire` / `grindlemire@gmail.com`); dots may pass `--promptString name=<v>,email=<v>`, otherwise `--yes` takes the defaults |
+| `.name`, `.email` | string | public source only: `promptStringOnce` (git identity; defaults `grindlemire` / `grindlemire@gmail.com`); when chezmoi mustn't prompt it takes the defaults |
 
-chezmoi matches `--promptBool`/`--promptString` on the prompt text, so every
-prompt's text is exactly its key (`gui`, `profile`, `signing_key`, `name`,
-`email`, `extras`); a descriptive prompt would make a non-interactive init hang.
+chezmoi matches `--promptBool`/`--promptString` on the prompt text, so the
+prompts dots answers with those flags (`gui`, `profile`) have their key as
+their text. The others say what they ask (`.signing_key`, `.name`, `.email`,
+`.extras`): dots never passes them, and a run that mustn't prompt takes their
+defaults through `--promptDefaults`.
 
 `chezmoi init` prompts only in a real run on a terminal without `--yes`.
 Under `--yes`, under `--dry-run`, or when stdin isn't a terminal (asked of
@@ -113,9 +115,15 @@ reported as `skip: ~/.gitconfig isn't written while ~/.config/git/config is
 skipped: it would split git config --global writes away from the existing
 ~/.config/git/config` (git writes `--global` settings to `~/.gitconfig` when
 it exists, and to the XDG file only when it doesn't).
-dots then runs `chezmoi apply
---force --recursive=false <safe targets...>` in chezmoi's status order (which
-keeps `run_before_`/`run_after_` order; scripts run when named as targets).
+dots then applies in two passes, each running `chezmoi apply --force
+--recursive=false <safe targets...>` in chezmoi's status order: first the
+files, folders, links and `modify_` targets of every source (public, then
+private), then the `run_` scripts of every source (scripts run when named as
+targets). A script may read files from either source (`20-mise.sh` runs
+`mise install`, which reads the private mise `conf.d` too), so it never sees
+the other source's files out of date; a `run_before_` script runs after the
+files too. `dots init` offers `dots adopt` for a source once its files are
+applied, so a failing script doesn't stop the offer.
 `--force <path>...` applies named targets anyway (on a corp machine it moves
 what is there to `<path>.before-dots` first). `--dry-run` prints the plan (the
 skips, the scripts that would run, and `chezmoi diff` of the safe targets) and
