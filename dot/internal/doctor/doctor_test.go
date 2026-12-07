@@ -67,3 +67,18 @@ func TestGhostscriptIsNotGitStack(t *testing.T) {
 		t.Errorf("Ghostscript not called out:\n%s", out.String())
 	}
 }
+
+// TestSigningFollowsGit: the signing settings come from where git reads
+// them, includes too. An empty ~/.gitconfig next to the XDG config made
+// git config --global read only ~/.gitconfig, so doctor said no key was set.
+func TestSigningFollowsGit(t *testing.T) {
+	home := runtest.FakeHome(t)
+	runtest.Write(t, filepath.Join(home, ".config/git/config"), "[include]\n\tpath = ~/.config/git/identity\n")
+	runtest.Write(t, filepath.Join(home, ".config/git/identity"), "[user]\n\tsigningkey = ssh-ed25519 AAAA\n[commit]\n\tgpgsign = true\n[gpg]\n\tformat = ssh\n")
+	runtest.Write(t, filepath.Join(home, ".gitconfig"), "")
+	var out strings.Builder
+	checkSigning(&Report{out: &out})
+	if got := out.String(); got != "ok    git signing: ssh signing on\n" {
+		t.Errorf("got %q", got)
+	}
+}

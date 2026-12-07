@@ -363,9 +363,13 @@ func checkSSHAgent(r *Report) {
 	}
 }
 
+// checkSigning asks git for the values it uses: plain git config --get from
+// $HOME, which reads every config file and follows includes. --global would
+// read only ~/.gitconfig whenever that exists, even empty, and miss
+// ~/.config/git/config.
 func checkSigning(r *Report) {
 	get := func(k string) string {
-		v, _ := run.Git(config.Home(), "config", "--global", "--includes", "--get", k)
+		v, _ := run.Git(config.Home(), "config", "--get", k)
 		return v
 	}
 	format, key, sign := get("gpg.format"), get("user.signingkey"), get("commit.gpgsign")
