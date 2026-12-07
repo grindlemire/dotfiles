@@ -5,12 +5,17 @@
   hooks (the private repo sets those), and autoMode. Lists are merged: a
   missing entry is added, nothing is removed, so rules added in Claude stay.
   To drop a rule from every machine, remove it here and from each
-  settings.json by hand.
+  settings.json by hand. When nothing changes, the file is passed through
+  byte for byte, so key order another tool wrote (Claude Code, a hook installer)
+  doesn't show up as a change.
 */ -}}
 {{- $s := dict -}}
 {{- if .chezmoi.stdin | trim -}}
 {{-   $s = fromJson .chezmoi.stdin -}}
 {{- end -}}
+{{- /* Canonical (sorted keys) before any change; set and setValueAtPath
+       change $s in place. */ -}}
+{{- $before := toJson $s -}}
 
 {{- $s = setValueAtPath "statusLine" (dict "type" "command" "command" "bash ~/.claude/statusline.sh") $s -}}
 {{- $s = setValueAtPath "attribution" (dict "commit" "" "pr" "") $s -}}
@@ -67,4 +72,8 @@
 {{-   $s = set $s "enabledPlugins" $plugins -}}
 {{- end -}}
 
-{{- toPrettyJson $s }}
+{{- if and (.chezmoi.stdin | trim) (eq $before (toJson $s)) -}}
+{{-   .chezmoi.stdin -}}
+{{- else -}}
+{{-   toPrettyJson $s }}
+{{  end -}}
