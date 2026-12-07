@@ -229,6 +229,11 @@ latest release (checksum verified) into a temporary folder for the plan and
 says so. If that fetch fails, it says installing chezmoi is the first change
 and a dry run after that shows the rest.
 
+`dots status` reads the same plan as the safe apply: per source, it lists
+what `dots apply` would change (chezmoi's two status columns and the
+target) and, separately, what it skips, each with its skip line (the adopt
+hint included).
+
 Questions dots asks itself (installing a missing tool, the gh login,
 adopting a config) read the answer from stdin. Without a terminal there,
 or when no answer can be read, the answer is no, whatever the question's

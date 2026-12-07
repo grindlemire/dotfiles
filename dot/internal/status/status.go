@@ -1,5 +1,6 @@
-// Package status implements `dots status`: uncommitted changes in each repo
-// and what chezmoi would change for each source. See ../../CONTRACT.md.
+// Package status implements `dots status`: uncommitted changes in each repo,
+// what dots apply would change for each source, and what it skips. See
+// ../../CONTRACT.md.
 package status
 
 import (
@@ -43,6 +44,7 @@ func Main(args []string) int {
 // Print writes the report and returns false if something couldn't be read.
 func Print(cfg config.Config, out io.Writer) bool {
 	ok := true
+	repos := fsx.NewRepos(cfg.RepoDirs()...)
 	for _, repo := range cfg.Repos() {
 		label := fmt.Sprintf("%s (%s)", repo.Name, config.Collapse(repo.Dir))
 		if !run.IsRepo(repo.Dir) {
@@ -69,20 +71,56 @@ func Print(cfg config.Config, out io.Writer) bool {
 			fmt.Fprintf(out, "%s chezmoi: %v\n\n", repo.Name, err)
 			continue
 		}
-		st, err := c.Runner().Raw("chezmoi", c.Args("status")...)
-		switch {
-		case err != nil:
+		st, err := c.Status()
+		var plan *apply.Plan
+		if err == nil {
+			plan, err = apply.MakePlan(c, repos, nil)
+		}
+		if err != nil {
 			fmt.Fprintf(out, "%s chezmoi: status failed: %v\n", repo.Name, err)
 			ok = false
-		case strings.TrimSpace(st) == "":
-			fmt.Fprintf(out, "%s chezmoi: nothing to apply\n", repo.Name)
-		default:
-			fmt.Fprintf(out, "%s chezmoi: dots apply would change (first column: changed since chezmoi wrote it; second: what apply does):\n%s\n",
-				repo.Name, indent(strings.TrimRight(st, "\n")))
+		} else {
+			printPlan(out, repo.Name, st, plan)
 		}
 		fmt.Fprintln(out)
 	}
 	return ok
+}
+
+// printPlan splits chezmoi's status the way dots apply does: what it would
+// change, and what it skips (with the reason and, for a config dots adopt
+// can take over, the adopt hint).
+func printPlan(out io.Writer, name string, status []apply.StatusLine, plan *apply.Plan) {
+	held := map[string]bool{}
+	for _, t := range plan.Skips {
+		held[t] = true
+	}
+	for _, t := range plan.Hidden {
+		held[t] = true
+	}
+	var changes []string
+	for _, st := range status {
+		if !held[st.Target] {
+			changes = append(changes, fmt.Sprintf("%c%c %s", st.Last, st.Next, config.Collapse(st.Target)))
+		}
+	}
+	if len(changes) == 0 {
+		fmt.Fprintf(out, "%s chezmoi: nothing to apply\n", name)
+	} else {
+		fmt.Fprintf(out, "%s chezmoi: dots apply would change (first column: changed since chezmoi wrote it; second: what apply does):\n%s\n",
+			name, indent(strings.Join(changes, "\n")))
+	}
+	if len(plan.Skips) == 0 {
+		return
+	}
+	var skips []string
+	for _, t := range plan.Skips {
+		skips = append(skips, plan.SkipLine(t))
+	}
+	if len(plan.Hidden) > 0 {
+		skips = append(skips, fmt.Sprintf("also skipped: %d target(s) inside the skipped folders above", len(plan.Hidden)))
+	}
+	fmt.Fprintf(out, "%s chezmoi: dots apply skips:\n%s\n", name, indent(strings.Join(skips, "\n")))
 }
 
 // printCorp reports corp links that aren't in place.
