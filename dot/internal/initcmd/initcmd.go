@@ -6,6 +6,7 @@
 package initcmd
 
 import (
+	"errors"
 	"flag"
 	"fmt"
 	"os"
@@ -152,6 +153,9 @@ func githubURL(user, repo string) string {
 	return "https://github.com/" + user + "/" + repo + ".git"
 }
 
+// errReported is returned by a step that has already printed what went wrong.
+var errReported = errors.New("reported above")
+
 func step(format string, a ...any) {
 	fmt.Printf("\n==> "+format+"\n", a...)
 }
@@ -200,7 +204,10 @@ func initFull(o *options, cfg config.Config) error {
 	failed := false
 	for _, repo := range repos {
 		if err := chezmoiInitApply(o, cfg, repo, gui); err != nil {
-			fmt.Printf("%s: %v\n", repo.Name, err)
+			if err != errReported {
+				fmt.Printf("%s: %v\n", repo.Name, err)
+				fmt.Printf("%s: nothing applied, so dots adopt isn't offered either; fix the error and run dots init again\n", repo.Name)
+			}
 			failed = true
 		}
 	}
@@ -285,7 +292,7 @@ func chezmoiInitApply(o *options, cfg config.Config, repo config.Repo, gui bool)
 	}
 	c := apply.NewChezmoi(cfg, repo, o.yes)
 	c.Env = append(c.Env, "DOT_GUI="+strconv.FormatBool(gui))
-	if err := c.Stream(initArgs(o, cfg, repo, gui, run.IsTerminal(os.Stdin))...); err != nil {
+	if err := c.Stream(initArgs(o, cfg, repo, gui, run.StdinIsTerminal())...); err != nil {
 		return fmt.Errorf("chezmoi init: %w", err)
 	}
 	if !repo.Private && !o.dryRun {
@@ -295,7 +302,9 @@ func chezmoiInitApply(o *options, cfg config.Config, repo config.Repo, gui bool)
 	}
 	repos := fsx.NewRepos(cfg.RepoDirs()...)
 	if err := apply.ApplySource(c, repos, nil, o.dryRun, os.Stdout); err != nil {
-		return err
+		fmt.Printf("%s: %v\n", repo.Name, err)
+		adoptSkipped(c, repos, "the apply failed")
+		return errReported
 	}
 	return offerAdopt(o, c, repos)
 }

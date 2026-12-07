@@ -234,10 +234,16 @@ func quote(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 
+// StdinIsTerminal reports whether stdin is a terminal. Every question dots
+// asks reads its answer from stdin, so this, never stdout, decides whether
+// dots may ask: under `dots init | tee log` stdout is a pipe and stdin is
+// still the terminal. Tests replace it.
+var StdinIsTerminal = func() bool { return IsTerminal(os.Stdin) }
+
 // Confirm asks a yes/no question on the terminal. def is the answer for an
 // empty line. It returns def when stdin is not a terminal.
 func Confirm(question string, def bool) bool {
-	if !IsTerminal(os.Stdin) {
+	if !StdinIsTerminal() {
 		return def
 	}
 	hint := "[y/N]"

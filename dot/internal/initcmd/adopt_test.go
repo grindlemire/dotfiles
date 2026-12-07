@@ -3,6 +3,7 @@ package initcmd
 import (
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -56,8 +57,8 @@ func TestInitOffersAdopt(t *testing.T) {
 	runtest.Must(t, os.MkdirAll(h(".ssh"), 0o700))
 	runtest.Must(t, os.WriteFile(h(".ssh/config"), []byte(sshBefore), 0o600))
 
-	oldTerm, oldConfirm := stdinIsTerminal, confirm
-	t.Cleanup(func() { stdinIsTerminal, confirm = oldTerm, oldConfirm })
+	oldTerm, oldConfirm := run.StdinIsTerminal, confirm
+	t.Cleanup(func() { run.StdinIsTerminal, confirm = oldTerm, oldConfirm })
 	var asked []string
 	answer := false
 	confirm = func(q string, def bool) bool {
@@ -69,7 +70,7 @@ func TestInitOffersAdopt(t *testing.T) {
 	}
 	initRun := func(o *options, tty bool) string {
 		t.Helper()
-		stdinIsTerminal = func() bool { return tty }
+		run.StdinIsTerminal = func() bool { return tty }
 		asked = nil
 		out, err := captureStdout(t, func() error { return chezmoiInitApply(o, cfg, cfg.PublicRepo(), false) })
 		if err != nil {
@@ -132,5 +133,113 @@ func TestInitOffersAdopt(t *testing.T) {
 	}
 	if _, err := os.Lstat(h(".gitconfig")); err != nil {
 		t.Errorf("answered yes: ~/.gitconfig not created: %v", err)
+	}
+}
+
+// toolsPath limits PATH to chezmoi, git and a stub mise (dots init would
+// otherwise install mise), so nothing from the real machine (gh, op, claude)
+// is found. It skips the test without chezmoi.
+func toolsPath(t *testing.T) {
+	t.Helper()
+	cz, ok := run.Look("chezmoi")
+	if !ok {
+		t.Skip("chezmoi not found on PATH or in $DOT_CHEZMOI")
+	}
+	gitPath, err := exec.LookPath("git")
+	if err != nil {
+		t.Skip("git not installed")
+	}
+	stub := t.TempDir()
+	runtest.Must(t, os.WriteFile(filepath.Join(stub, "mise"), []byte("#!/bin/sh\nexit 0\n"), 0o755))
+	t.Setenv("PATH", strings.Join([]string{filepath.Dir(cz), stub, filepath.Dir(gitPath), "/usr/bin", "/bin"}, string(os.PathListSeparator)))
+	t.Setenv("DOT_MISE", "")
+}
+
+// fakeTerminal makes dots see a terminal on stdin and answers every adopt
+// question with answer, recording the questions.
+func fakeTerminal(t *testing.T, answer bool) *[]string {
+	t.Helper()
+	oldTerm, oldConfirm := run.StdinIsTerminal, confirm
+	t.Cleanup(func() { run.StdinIsTerminal, confirm = oldTerm, oldConfirm })
+	run.StdinIsTerminal = func() bool { return true }
+	asked := &[]string{}
+	confirm = func(q string, def bool) bool {
+		*asked = append(*asked, q)
+		return answer
+	}
+	return asked
+}
+
+// TestInitAsksWithStdoutPiped: dots init 2>&1 | tee log. stdout is a pipe,
+// stdin is still the terminal the answers come from, so the whole init flow
+// asks about adopting each skipped config.
+func TestInitAsksWithStdoutPiped(t *testing.T) {
+	home := runtest.FakeHome(t)
+	toolsPath(t)
+	h := func(p string) string { return filepath.Join(home, p) }
+	remote := runtest.NewRemote(t)
+	remote.Commit(t, ".chezmoiroot", "home\n")
+	remote.Commit(t, "home/.chezmoi.toml.tmpl", `{{- $gui := promptBoolOnce . "gui" "gui" -}}
+{{- $profile := promptStringOnce . "profile" "profile" -}}
+mode = "symlink"
+`)
+	remote.Commit(t, "home/dot_config/git/config", "[include]\n\tpath = ~/.config/git/local.gitconfig\n")
+	remote.Commit(t, "home/create_empty_dot_gitconfig", "")
+	remote.Commit(t, "home/private_dot_ssh/config.tmpl", "Include ~/.ssh/config.d/*.conf\n")
+	runtest.Write(t, h(".config/git/config"), "[user]\n\tname = Me\n")
+	runtest.Must(t, os.MkdirAll(h(".ssh"), 0o700))
+	runtest.Must(t, os.WriteFile(h(".ssh/config"), []byte("Host box1\n"), 0o600))
+
+	asked := fakeTerminal(t, false)
+	code := 0
+	out, _ := captureStdout(t, func() error {
+		code = Main([]string{"acme", "--gui=false", "--no-private", "--public-remote", remote.Bare})
+		return nil
+	})
+	if code != 0 {
+		t.Fatalf("dots init exited %d\n%s", code, out)
+	}
+	if len(*asked) != 2 || !strings.HasPrefix((*asked)[0], "Adopt ~/.config/git/config?") || !strings.HasPrefix((*asked)[1], "Adopt ~/.ssh/config?") {
+		t.Errorf("questions: %q\n%s", *asked, out)
+	}
+	for _, want := range []string{
+		"; to keep its settings: dots adopt ~/.config/git/config",
+		"~/.config/git/config: left as it is",
+		"~/.ssh/config: left as it is",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("output lacks %q:\n%s", want, out)
+		}
+	}
+}
+
+// TestInitSaysWhyNoAdopt: when the safe apply fails (here a script), dots
+// init doesn't offer to adopt, and says so for each config it would have
+// offered.
+func TestInitSaysWhyNoAdopt(t *testing.T) {
+	home := runtest.FakeHome(t)
+	toolsPath(t)
+	t.Setenv("TMPDIR", t.TempDir()) // chezmoi writes its scripts there
+	remote := runtest.NewRemote(t)
+	remote.Commit(t, ".chezmoiroot", "home\n")
+	remote.Commit(t, "home/.chezmoi.toml.tmpl", "mode = \"symlink\"\n")
+	remote.Commit(t, "home/dot_config/git/config", "[pull]\n\tff = only\n")
+	remote.Commit(t, "home/run_after_fail.sh", "#!/bin/sh\nexit 3\n")
+	runtest.Write(t, filepath.Join(home, ".config/git/config"), "[user]\n\tname = Me\n")
+
+	asked := fakeTerminal(t, true)
+	code := 0
+	out, _ := captureStdout(t, func() error {
+		code = Main([]string{"acme", "--gui=false", "--no-private", "--public-remote", remote.Bare})
+		return nil
+	})
+	if code != 1 {
+		t.Fatalf("dots init exited %d, want 1\n%s", code, out)
+	}
+	if len(*asked) > 0 {
+		t.Errorf("asked after a failed apply: %q", *asked)
+	}
+	if !strings.Contains(out, "~/.config/git/config: not offered for adopting: the apply failed; once dots apply works, dots adopt ~/.config/git/config keeps its settings") {
+		t.Errorf("no reason given for not offering adopt:\n%s", out)
 	}
 }

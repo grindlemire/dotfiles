@@ -162,7 +162,10 @@ question per file, defaulting to no: `Adopt <path>? Its contents move to
 <local file> and keep working, the managed file takes its place, and a copy
 is kept at <path>.before-dots.` It never adopts under `--yes` or without a
 terminal (it says so and names `dots adopt <path>`); under `--dry-run` it
-prints what adopting would do.
+prints what adopting would do. "A terminal" means stdin, where the answers
+are read, for this and every other question dots asks: stdout may be a pipe
+(`dots init 2>&1 | tee log` still asks). When the safe apply fails, it
+offers nothing and says so for each target it would have offered.
 
 The public source shares chezmoi's default config and state, so before its
 `chezmoi init`, `dots init` checks `~/.config/chezmoi/chezmoi.toml`. If it exists
