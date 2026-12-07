@@ -1,7 +1,8 @@
 {{- /*
-  Asked once per machine. dots passes the answers as --promptBool gui=<v> and
-  --promptString profile=<v>,signing_key=<v>,...; chezmoi matches those flags
-  on the prompt text, so each prompt text is exactly its data key.
+  Asked once per machine. dots passes gui and profile as --promptBool gui=<v>
+  and --promptString profile=<v>; chezmoi matches those flags on the prompt
+  text, so those two prompt texts are exactly their data keys. dots never
+  passes the others, so their prompts say what they ask.
     gui          does this machine have a desktop for GUI apps
     profile      full or corp
     signing_key  SSH public key for git signing, blank to skip (default: the
@@ -14,10 +15,10 @@
 {{- $profile := promptStringOnce . "profile" "profile" "full" -}}
 {{- /* The default is the signing key git already uses here, if any. */ -}}
 {{- $gitKey := output "sh" "-c" "exec 2>/dev/null; cd \"$HOME\" && git config --get user.signingkey || true" | trim -}}
-{{- $signingKey := promptStringOnce . "signing_key" "signing_key" $gitKey -}}
-{{- $name := promptStringOnce . "name" "name" "grindlemire" -}}
-{{- $email := promptStringOnce . "email" "email" "grindlemire@gmail.com" -}}
-{{- $extras := promptBoolOnce . "extras" "extras" (eq .chezmoi.os "darwin") -}}
+{{- $signingKey := promptStringOnce . "signing_key" "SSH public key git signs commits with (blank: no signing)" $gitKey -}}
+{{- $name := promptStringOnce . "name" "git user.name" "grindlemire" -}}
+{{- $email := promptStringOnce . "email" "git user.email" "grindlemire@gmail.com" -}}
+{{- $extras := promptBoolOnce . "extras" "Also install the extra tools in mise conf.d/20-extras.toml (zig, wails, azure-cli, the recon tools)" (eq .chezmoi.os "darwin") -}}
 {{- $omarchy := false -}}
 {{- if and (eq .chezmoi.os "linux") (stat (joinPath .chezmoi.homeDir ".local/share/omarchy")) -}}
 {{-   $omarchy = true -}}
