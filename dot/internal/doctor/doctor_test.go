@@ -84,6 +84,32 @@ func TestSigningFollowsGit(t *testing.T) {
 	}
 }
 
+// TestGitconfigOverrides: keys in ~/.gitconfig that the managed config (with
+// its includes) also sets, and includes there, are reported; a tool's own
+// keys are not.
+func TestGitconfigOverrides(t *testing.T) {
+	home := runtest.FakeHome(t)
+	runtest.Write(t, filepath.Join(home, ".config/git/config"), "[pull]\n\trebase = false\n[include]\n\tpath = ~/.config/git/identity\n")
+	runtest.Write(t, filepath.Join(home, ".config/git/identity"), "[user]\n\temail = me@example.com\n")
+	check := func(gitconfig string) string {
+		t.Helper()
+		runtest.Write(t, filepath.Join(home, ".gitconfig"), gitconfig)
+		var out strings.Builder
+		checkGitconfigOverrides(&Report{out: &out})
+		return out.String()
+	}
+	if got := check(""); got != "ok    git: ~/.gitconfig overrides no managed setting\n" {
+		t.Errorf("empty: %q", got)
+	}
+	if got := check("[credential \"https://github.com\"]\n\thelper = gh\n"); !strings.HasPrefix(got, "ok ") {
+		t.Errorf("a tool's key: %q", got)
+	}
+	got := check("[user]\n\temail = old@example.com\n[pull]\n\trebase = true\n[include]\n\tpath = ~/old.gitconfig\n")
+	if !strings.Contains(got, "sets user.email, pull.rebase, include.path, which win") {
+		t.Errorf("overrides: %q", got)
+	}
+}
+
 // TestLeftoverLinks: a link into a clone that no source manages is a
 // leftover; managed links, links elsewhere, links deeper than the walk and
 // anything inside a clone are not reported.

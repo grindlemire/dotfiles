@@ -100,6 +100,7 @@ func Run(cfg config.Config, r *Report) {
 		checkMise(r)
 		checkSSHAgent(r)
 		checkSigning(r)
+		checkGitconfigOverrides(r)
 		checkOp(r)
 	} else {
 		checkCorpLinks(cfg, r)
@@ -511,6 +512,51 @@ func checkSigning(r *Report) {
 	default:
 		r.add(OK, "git signing: ssh signing on")
 	}
+}
+
+// checkGitconfigOverrides: git reads ~/.gitconfig after ~/.config/git/config,
+// so a key set in both takes ~/.gitconfig's value, and an include there loads
+// last of all. ~/.gitconfig is left to tools (gs, gh, gcloud) by design, but
+// identity, signing or pull settings carried over from before dots would win
+// silently over the managed ones.
+func checkGitconfigOverrides(r *Report) {
+	home := config.Home()
+	user := filepath.Join(home, ".gitconfig")
+	if _, err := os.Stat(user); err != nil {
+		return
+	}
+	userKeys := gitKeys(home, "--file", user)
+	managed := map[string]bool{}
+	for _, k := range gitKeys(home, "--file", filepath.Join(home, ".config", "git", "config"), "--includes") {
+		managed[k] = true
+	}
+	var over []string
+	seen := map[string]bool{}
+	for _, k := range userKeys {
+		if seen[k] {
+			continue
+		}
+		seen[k] = true
+		if managed[k] || strings.HasPrefix(k, "include.") || strings.HasPrefix(k, "includeif.") {
+			over = append(over, k)
+		}
+	}
+	if len(over) == 0 {
+		r.add(OK, "git: ~/.gitconfig overrides no managed setting")
+		return
+	}
+	r.add(Warn, "git: ~/.gitconfig sets %s, which win over the managed config (git reads ~/.gitconfig last); move what you want to keep to ~/.config/git/local.gitconfig and remove it there",
+		strings.Join(over, ", "))
+}
+
+// gitKeys lists the keys git config --list --name-only prints for args
+// (lower-cased section and key, as git prints them).
+func gitKeys(dir string, args ...string) []string {
+	out, err := run.Git(dir, append(append([]string{"config"}, args...), "--list", "--name-only")...)
+	if err != nil || out == "" {
+		return nil
+	}
+	return strings.Split(out, "\n")
 }
 
 func checkOp(r *Report) {
