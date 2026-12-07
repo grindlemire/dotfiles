@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strings"
 	"time"
 
@@ -94,6 +95,7 @@ func Run(cfg config.Config, r *Report) {
 	checkLinks(cfg, r)
 	if full {
 		checkPlan(cfg, r)
+		checkLeftovers(cfg, r)
 		checkMise(r)
 		checkSSHAgent(r)
 		checkSigning(r)
@@ -286,6 +288,76 @@ func checkPlan(cfg config.Config, r *Report) {
 			r.add(OK, "%s apply: nothing skipped", repo.Name)
 		}
 	}
+}
+
+// checkLeftovers warns about links into either clone that neither chezmoi
+// source manages: leftovers from the old install scripts, which point at
+// legacy repo files that go away when those scripts are retired.
+func checkLeftovers(cfg config.Config, r *Report) {
+	managed := map[string]bool{}
+	for _, repo := range cfg.Repos() {
+		c := apply.NewChezmoi(cfg, repo, false)
+		if c.Ready() != nil {
+			if !repo.Private {
+				return // can't tell what the public source manages
+			}
+			continue
+		}
+		m, err := c.Managed()
+		if err != nil {
+			r.add(Warn, "leftover links: can't list what %s manages: %v", repo.Name, err)
+			return
+		}
+		for t := range m {
+			managed[t] = true
+		}
+	}
+	links := leftoverLinks(config.Home(), fsx.NewRepos(cfg.RepoDirs()...), managed)
+	if len(links) == 0 {
+		r.add(OK, "leftover links: none (every link into the repos is managed)")
+		return
+	}
+	for _, l := range links {
+		r.add(Warn, "leftover link: %s -> %s: neither source manages it (left by the old install scripts?); "+
+			"remove it, or add what it holds to a source", config.Collapse(l[0]), config.Collapse(l[1]))
+	}
+}
+
+// leftoverLinks lists links into the repos that aren't managed targets, as
+// (link, destination) pairs. To stay cheap it looks only at the entries of
+// ~, ~/.config, ~/.claude and ~/.ssh and one level below each, and never
+// inside the clones.
+func leftoverLinks(home string, repos fsx.Repos, managed map[string]bool) [][2]string {
+	var links [][2]string
+	seen := map[string]bool{}
+	var visit func(dir string, depth int)
+	visit = func(dir string, depth int) {
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			return
+		}
+		for _, e := range entries {
+			p := filepath.Join(dir, e.Name())
+			switch {
+			case e.Type()&fs.ModeSymlink != 0:
+				if seen[p] {
+					continue
+				}
+				seen[p] = true
+				dest, err := fsx.LinkDest(p)
+				if err == nil && repos.Contains(dest) && !managed[p] {
+					links = append(links, [2]string{p, dest})
+				}
+			case e.IsDir() && depth > 0 && !repos.Contains(p):
+				visit(p, depth-1)
+			}
+		}
+	}
+	for _, d := range []string{"", ".config", ".claude", ".ssh"} {
+		visit(filepath.Join(home, d), 1)
+	}
+	sort.Slice(links, func(i, j int) bool { return links[i][0] < links[j][0] })
+	return links
 }
 
 var miseProblem = regexp.MustCompile(`^\d+\.\s+(.*)$`)

@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/grindlemire/dotfiles/dot/internal/config"
+	"github.com/grindlemire/dotfiles/dot/internal/fsx"
 	"github.com/grindlemire/dotfiles/dot/internal/run/runtest"
 )
 
@@ -80,5 +81,37 @@ func TestSigningFollowsGit(t *testing.T) {
 	checkSigning(&Report{out: &out})
 	if got := out.String(); got != "ok    git signing: ssh signing on\n" {
 		t.Errorf("got %q", got)
+	}
+}
+
+// TestLeftoverLinks: a link into a clone that no source manages is a
+// leftover; managed links, links elsewhere, links deeper than the walk and
+// anything inside a clone are not reported.
+func TestLeftoverLinks(t *testing.T) {
+	home := runtest.FakeHome(t)
+	h := func(p string) string { return filepath.Join(home, p) }
+	clone := h("dotfiles")
+	runtest.Write(t, filepath.Join(clone, "mise/config.toml"), "[tools]\n")
+	runtest.Write(t, filepath.Join(clone, "home/dot_zshrc"), "\n")
+	link := func(target, dest string) {
+		t.Helper()
+		runtest.Must(t, os.MkdirAll(filepath.Dir(h(target)), 0o755))
+		runtest.Must(t, os.Symlink(dest, h(target)))
+	}
+	link(".config/mise/config.toml", filepath.Join(clone, "mise/config.toml")) // leftover
+	link(".zshrc", filepath.Join(clone, "home/dot_zshrc"))                     // managed
+	link(".config/other", "/somewhere/else")                                   // not into a repo
+	link(".config/a/b/deep", filepath.Join(clone, "mise/config.toml"))         // deeper than the walk
+	link("dotfiles/inner", filepath.Join(clone, "mise"))                       // inside the clone
+	link(".ssh/old", "../dotfiles/mise/config.toml")                           // relative, leftover
+
+	repos := fsx.NewRepos(clone, h("dotfiles-private"))
+	got := leftoverLinks(home, repos, map[string]bool{h(".zshrc"): true})
+	want := [][2]string{
+		{h(".config/mise/config.toml"), filepath.Join(clone, "mise/config.toml")},
+		{h(".ssh/old"), filepath.Join(clone, "mise/config.toml")},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("got %q\nwant %q", got, want)
 	}
 }
