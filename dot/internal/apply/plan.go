@@ -35,7 +35,8 @@ type Plan struct {
 	Steps []Step   // in chezmoi's order (before-scripts, entries, after-scripts)
 	Skips []string // targets left alone, reported to the user
 	// Reasons holds the skip line for a skipped target when it isn't the
-	// usual SkipMessage (a modify_ target that is a link elsewhere).
+	// usual SkipMessage (a modify_ target that is a link elsewhere, a target
+	// dots adopt can take over, a dependent target).
 	Reasons map[string]string
 	// Hidden are targets skipped because a parent folder was skipped. They
 	// aren't reported one by one.
@@ -193,7 +194,11 @@ func decide(p *Plan, in planInput) {
 		case safe(st, m, in):
 			p.Steps = append(p.Steps, step)
 		default:
-			skip(st.Target, "")
+			reason := ""
+			if _, ok := adoptableIn(in.home, st.Target); ok && IsRegular(st.Target) {
+				reason = AdoptSkipMessage(st.Target)
+			}
+			skip(st.Target, reason)
 			skippedDirs = append(skippedDirs, st.Target)
 		}
 	}

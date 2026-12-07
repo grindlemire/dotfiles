@@ -172,8 +172,7 @@ func ApplySource(c Chezmoi, repos fsx.Repos, force map[string]bool, dryRun bool,
 		}
 		return nil
 	}
-	args := append([]string{"apply", "--force", "--recursive=false"}, plan.Targets()...)
-	if err := c.Stream(args...); err != nil {
+	if err := ApplyTargets(c, plan.Targets()...); err != nil {
 		return err
 	}
 	if changes == 0 {
@@ -182,6 +181,13 @@ func ApplySource(c Chezmoi, repos fsx.Repos, force map[string]bool, dryRun bool,
 		fmt.Fprintf(out, "%s: %s\n", name, summary("applied", "ran", changes, scripts))
 	}
 	return nil
+}
+
+// ApplyTargets has chezmoi apply exactly the named targets, replacing
+// whatever is there: chezmoi apply --force --recursive=false <targets...>.
+// Callers decide first that each target is safe (or forced).
+func ApplyTargets(c Chezmoi, targets ...string) error {
+	return c.Stream(append([]string{"apply", "--force", "--recursive=false"}, targets...)...)
 }
 
 // summary renders "applied 3 changes, ran 1 script", leaving out zero parts.

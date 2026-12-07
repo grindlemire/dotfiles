@@ -8,6 +8,7 @@ import (
 	"sort"
 
 	"github.com/grindlemire/dotfiles/dot/internal/add"
+	"github.com/grindlemire/dotfiles/dot/internal/adopt"
 	"github.com/grindlemire/dotfiles/dot/internal/apply"
 	"github.com/grindlemire/dotfiles/dot/internal/behind"
 	"github.com/grindlemire/dotfiles/dot/internal/check"
@@ -36,6 +37,7 @@ var commands = map[string]command{
 	"update":    {update.Main, "fetch both repos, apply them and install new tools"},
 	"upgrade":   {upgrade.Main, "upgrade tools pinned to latest"},
 	"add":       {add.Main, "start managing a file, in the public or private repo"},
+	"adopt":     {adopt.Main, "take over a git or ssh config that was here before dots, keeping its settings"},
 	"check":     {check.Main, "leak check, secret scan and placement check"},
 	"status":    {status.Main, "what changed in either repo and isn't committed or applied"},
 	"unmanaged": {unmanaged.Main, "config in $HOME that neither repo manages"},

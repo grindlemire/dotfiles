@@ -33,6 +33,23 @@ go install github.com/grindlemire/dotfiles/dot/cmd/dots@latest
 
 This build reports its version as `dev`.
 
+## A machine that already has a git or ssh config
+
+`dots apply` never replaces a file it didn't write; it skips it and says so.
+For `~/.config/git/config` and `~/.ssh/config` that leaves the setup half
+done, because the managed file is what includes the others dots adds. To keep
+your settings and still switch to the managed file:
+
+```sh
+dots adopt --dry-run ~/.config/git/config ~/.ssh/config   # see what it does
+dots adopt ~/.config/git/config ~/.ssh/config
+```
+
+Your file's contents move to `~/.config/git/local.gitconfig` or
+`~/.ssh/config.d/00-local.conf`, which the managed config includes so that
+your settings still win, and a copy stays at `<path>.before-dots`.
+`dots apply --force <path>` instead replaces a file outright.
+
 ## The name
 
 The program is `dots` because graphviz already installs a `dot` binary (Go's

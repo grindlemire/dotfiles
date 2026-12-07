@@ -115,6 +115,43 @@ what is there to `<path>.before-dots` first). `--dry-run` prints the plan (the
 skips, the scripts that would run, and `chezmoi diff` of the safe targets) and
 changes nothing.
 
+### Adopting a skipped config (`dots adopt`)
+
+Two skipped targets leave a machine half set up, because the managed file
+is what includes the files dots adds next to it. `dots adopt <path>...`
+takes such a target over while keeping what it says. It knows only these
+(any other path is refused, saying that `dots apply --force <path>` replaces
+a file outright, without keeping a copy):
+
+| Target | Its contents move to | Why the old settings still win |
+|---|---|---|
+| `~/.config/git/config` | `~/.config/git/local.gitconfig` (the original's mode) | the managed config includes it last; relative include paths stay valid (same folder) |
+| `~/.ssh/config` | `~/.ssh/config.d/00-local.conf` (0600; `config.d` made 0700 if missing) | the managed config includes `config.d/*.conf` first, and ssh takes the first value; ssh resolves relative `Include`s against `~/.ssh` anyway |
+
+It adopts only a regular file that the safe apply skips (the plan of the
+source that manages it lists it as a skip). It refuses, changing nothing,
+when the path is missing, a link, inside a skipped folder, or not skipped;
+when the local file exists (`merge <path> into it by hand or move it aside`);
+and when `<path>.before-dots` exists (`move it somewhere else first`, as for
+the chezmoi config). On a corp machine it refuses: there is no chezmoi.
+
+The steps keep the original readable at its path until the managed file
+replaces it:
+
+1. copy the target to `<path>.before-dots` (created exclusively, same mode);
+2. copy it to the local file (created exclusively);
+3. `chezmoi apply --force --recursive=false <path>`, plus any target held
+   back only because this one was skipped and still missing (`~/.gitconfig`,
+   which also keeps `git config --global` writes off the managed link).
+
+If step 3 fails, dots writes the original back to the target (temp file and
+rename), checks it reads back the same, and only then removes the copies it
+made; if that fails too, it says where both copies are. `--dry-run` runs the
+checks and prints the steps.
+
+Every skip line for a target in that table that is a regular file ends with
+`; to keep its settings: dots adopt <path>`.
+
 The public source shares chezmoi's default config and state, so before its
 `chezmoi init`, `dots init` checks `~/.config/chezmoi/chezmoi.toml`. If it exists
 and belongs to another source (its top-level `sourceDir`, symlinks resolved,
@@ -155,6 +192,7 @@ Neither source manages a target the other manages. `dots check` enforces this.
 | `dots update` | `--dry-run` |
 | `dots upgrade` | |
 | `dots add <path>` | `--public`, `--private` (skip the question), `--dry-run` |
+| `dots adopt <path>...` | `--dry-run` (take over a skipped git or ssh config, keeping its contents; see Safe apply) |
 | `dots check` | `--staged` (default in hooks), `--range A..B` (CI), `--all` (whole tree), `--repo public\|private` |
 | `dots status`, `dots unmanaged`, `dots doctor` | |
 | `dots behind` | `--quiet` (prints one line only when behind; never touches the network) |
