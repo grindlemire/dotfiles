@@ -3,7 +3,6 @@
 # keeps the first one, so later lines win.
 typeset -U path
 
-export EDITOR='vim'
 export GOPATH=$HOME/go
 # go install puts binaries here on every machine. Without it, mise points
 # GOBIN at the active Go version's folder, which isn't on PATH and is thrown
