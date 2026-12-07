@@ -8,7 +8,9 @@
 #
 # brew and pacman only install GUI apps, services and native libraries
 # (home/.chezmoidata/packages.yaml). Private tools go in the private repo's
-# conf.d/50-private.toml. Omarchy owns ~/.config/mise/config.toml.
+# conf.d/50-private.toml. Tools only some machines want go in 20-extras.toml,
+# which a machine gets when it answered yes to "extras". Omarchy owns
+# ~/.config/mise/config.toml.
 
 [settings.go]
 # Leave GOBIN alone so `go install` uses ~/go/bin (set in 00-env.zsh), not
@@ -23,7 +25,6 @@ go = "1.27"
 rust = "stable"
 python = "3.12"
 bun = "1"
-zig = "0.17"
 
 # Python tooling (uv also runs the pipx: tools below)
 "aqua:astral-sh/uv" = "latest"
@@ -73,7 +74,6 @@ zig = "0.17"
 "go:golang.org/x/tools/cmd/deadcode" = "latest"
 "go:golang.org/x/pkgsite/cmd/pkgsite" = "latest"
 "go:github.com/bokwoon95/wgo" = "latest"
-"go:github.com/wailsapp/wails/v2/cmd/wails" = "latest"
 # the native helper for the tabstack browser extension
 "go:github.com/grindlemire/tabstack/cmd/tabstack" = "latest"
 
@@ -85,20 +85,8 @@ zig = "0.17"
 "npm:vercel" = "latest"
 "npm:@posthog/cli" = "latest"
 "npm:@tigrisdata/cli" = "latest"
-"pipx:azure-cli" = "latest"
 
 # AI coding CLIs
 "aqua:openai/codex" = "latest"
 "npm:@google/gemini-cli" = "latest"
 "aqua:anomalyco/opencode" = "latest"
-
-# web recon and security testing
-"aqua:projectdiscovery/httpx" = "latest"
-"aqua:projectdiscovery/katana" = "latest"
-"aqua:projectdiscovery/naabu" = "latest"
-"aqua:projectdiscovery/nuclei" = "latest"
-"aqua:projectdiscovery/subfinder" = "latest"
-"github:s0rg/crawley" = "latest"
-
-# iOS simulator automation (macOS only)
-"github:cameroncooke/AXe" = { version = "latest", os = ["macos"] }

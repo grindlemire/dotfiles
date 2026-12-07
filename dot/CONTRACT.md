@@ -43,12 +43,13 @@ chezmoi data keys, set by `home/.chezmoi.toml.tmpl` in each source:
 | `.omarchy` | bool | template: Linux and `~/.local/share/omarchy` exists |
 | `.gui` | bool | `promptBoolOnce`; dots passes `--promptBool gui=<v>` |
 | `.profile` | `full` / `corp` | `promptStringOnce`; dots passes `--promptString profile=<v>` (corp never runs chezmoi, so in practice always `full`) |
-| `.signing_key` | string, may be empty | public source only: `promptStringOnce` (SSH public key for git signing, blank to skip); dots passes `--promptString signing_key=` whenever chezmoi mustn't prompt (see below) |
+| `.signing_key` | string, may be empty | public source only: `promptStringOnce` (SSH public key for git signing, blank to skip), defaulting to the `user.signingkey` git already has on the machine, so `--promptDefaults` keeps it |
+| `.extras` | bool | public source only: `promptBoolOnce`, default yes on macOS and no elsewhere; links `~/.config/mise/conf.d/20-extras.toml` (tools only some machines want). A config written before this key existed counts as that default |
 | `.name`, `.email` | string | public source only: `promptStringOnce` (git identity; defaults `grindlemire` / `grindlemire@gmail.com`); dots may pass `--promptString name=<v>,email=<v>`, otherwise `--yes` takes the defaults |
 
 chezmoi matches `--promptBool`/`--promptString` on the prompt text, so every
 prompt's text is exactly its key (`gui`, `profile`, `signing_key`, `name`,
-`email`); a descriptive prompt would make a non-interactive init hang.
+`email`, `extras`); a descriptive prompt would make a non-interactive init hang.
 
 `chezmoi init` prompts only in a real run on a terminal without `--yes`.
 Under `--yes`, under `--dry-run`, or when stdin isn't a terminal (asked of
@@ -189,7 +190,7 @@ finishing (or the user answering no) removes the marker.
 | git | `~/.config/git/config` (plain: behaviour only, then `[include] path = ~/.config/git/identity`, `[include] path = ~/.config/git/private.gitconfig` and, last, `[include] path = ~/.config/git/local.gitconfig` (machine-local, never tracked; `dots adopt` moves a pre-existing config there), all ignored by git when missing), `~/.config/git/identity` (template, full only: name, email, signing, `allowed_signers`), `~/.config/git/ignore`, and `~/.gitconfig` as `create_` only (made empty if missing, never managed after: tools such as gs, gh and gcloud write there) | `~/.config/git/private.gitconfig` |
 | ssh | `~/.ssh/config` with `Include ~/.ssh/config.d/*.conf` first (ssh takes the first value it finds, so `config.d/00-local.conf`, machine-local and never tracked, sorts first and wins; `dots adopt` moves a pre-existing config there); `~/.ssh/config.d` is 0700 in both sources (`private_config.d`) | `~/.ssh/config.d/*.conf` |
 | zsh | `~/.zshrc` sources `~/.config/zsh/*.zsh` in name order, then `~/.config/zsh/private.zsh`, then `~/.config/zsh/local.zsh` (never tracked) | `~/.config/zsh/private.zsh` |
-| mise | `~/.config/mise/conf.d/10-dotfiles.toml` | `~/.config/mise/conf.d/50-private.toml` |
+| mise | `~/.config/mise/conf.d/10-dotfiles.toml`, plus `20-extras.toml` where `.extras` | `~/.config/mise/conf.d/50-private.toml` |
 | Claude settings | `home/dot_claude/modify_settings.json` sets public keys | same name in the private source sets private keys (hooks appended per event if an equivalent entry is missing: identical JSON, or a match on the tool's own identity rule, so a hook a tool installed itself is not added twice) |
 
 Neither source manages a target the other manages. `dots check` enforces this.

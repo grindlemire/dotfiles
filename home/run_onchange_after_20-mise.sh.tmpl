@@ -1,11 +1,14 @@
 {{- if ne .profile "corp" -}}
 {{- $pending := joinPath (env "XDG_CACHE_HOME" | default (joinPath .chezmoi.homeDir ".cache")) "dots" "pending" "mise" -}}
+{{- $extras := dig "extras" (eq .chezmoi.os "darwin") . -}}
 {{- $tools := (include "dot_config/mise/conf.d/10-dotfiles.toml" | fromToml).tools -}}
+{{- if $extras }}{{ $tools = merge $tools (include "dot_config/mise/conf.d/20-extras.toml" | fromToml).tools }}{{ end -}}
 #!/usr/bin/env bash
-# Installs the dev tools from ~/.config/mise/conf.d/10-dotfiles.toml that are
-# missing. Asks first unless DOT_YES=1; without a terminal to ask on, it says
+# Installs the dev tools from ~/.config/mise/conf.d/10-dotfiles.toml (and
+# 20-extras.toml on machines that answered yes to "extras") that are missing. Asks first unless DOT_YES=1; without a terminal to ask on, it says
 # so and skips.
-# Re-runs when that file changes: {{ include "dot_config/mise/conf.d/10-dotfiles.toml" | sha256sum }}
+# Re-runs when those files change: {{ include "dot_config/mise/conf.d/10-dotfiles.toml" | sha256sum }}
+# {{ if $extras }}{{ include "dot_config/mise/conf.d/20-extras.toml" | sha256sum }}{{ else }}no extras{{ end }}
 # and after a run that skipped (the time of its marker): {{ with stat $pending }}{{ .modTime }}{{ end }}
 # DOTS_SKIP_TOOLS=1 skips the install (tests); its value, rendered here, makes
 # the next run without it install: {{ env "DOTS_SKIP_TOOLS" | quote }}

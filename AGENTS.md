@@ -67,7 +67,8 @@ add only what's missing.
 - **Git**: behaviour in `home/dot_config/git/config` (plain, corp-safe);
   identity and signing in `identity.tmpl`. `~/.gitconfig` is left to tools.
 - **Dev tools** (runtimes, CLIs, npm/go/pipx globals): mise, in
-  `home/dot_config/mise/conf.d/10-dotfiles.toml`. Runtimes on a major/minor
+  `home/dot_config/mise/conf.d/10-dotfiles.toml`, or `20-extras.toml` for a
+  tool only some machines want (security testing, niche SDKs). Runtimes on a major/minor
   line, CLIs on `latest`, exact pins only with a comment saying why. Verify a
   new name with `mise registry <tool>` or `mise ls-remote <backend:tool>`.
 - **System packages** (GUI apps, services, native libraries only):

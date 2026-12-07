@@ -1,0 +1,19 @@
+# Tools only some machines want: dots asks once per machine ("extras",
+# default yes on macOS, no elsewhere) and links this file only on a yes.
+# Same rules as 10-dotfiles.toml.
+
+[tools]
+zig = "0.17"
+"go:github.com/wailsapp/wails/v2/cmd/wails" = "latest"
+"pipx:azure-cli" = "latest"
+
+# web recon and security testing
+"aqua:projectdiscovery/httpx" = "latest"
+"aqua:projectdiscovery/katana" = "latest"
+"aqua:projectdiscovery/naabu" = "latest"
+"aqua:projectdiscovery/nuclei" = "latest"
+"aqua:projectdiscovery/subfinder" = "latest"
+"github:s0rg/crawley" = "latest"
+
+# iOS simulator automation (macOS only)
+"github:cameroncooke/AXe" = { version = "latest", os = ["macos"] }

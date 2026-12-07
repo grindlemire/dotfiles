@@ -13,6 +13,11 @@ Library
 Library
 {{- end }}
 
+{{- if not (dig "extras" (eq .chezmoi.os "darwin") .) }}
+# tools only machines that answered yes to "extras" get
+.config/mise/conf.d/20-extras.toml
+{{- end }}
+
 {{- if eq .profile "corp" }}
 # corp: shell and git behaviour only (dots links those files itself)
 .config/git/identity
