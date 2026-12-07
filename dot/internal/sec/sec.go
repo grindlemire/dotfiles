@@ -19,6 +19,7 @@ import (
 	"syscall"
 
 	"github.com/grindlemire/dotfiles/dot/internal/config"
+	"github.com/grindlemire/dotfiles/dot/internal/run"
 )
 
 const usage = `usage: dots sec <command>
@@ -471,15 +472,5 @@ func (a *app) cmdStatus(args []string) int {
 	return 0
 }
 
-// IsTerminal reports whether f is a terminal (a character device other than
-// /dev/null).
-func IsTerminal(f *os.File) bool {
-	fi, err := f.Stat()
-	if err != nil || fi.Mode()&os.ModeCharDevice == 0 {
-		return false
-	}
-	if dn, err := os.Stat(os.DevNull); err == nil && os.SameFile(fi, dn) {
-		return false
-	}
-	return true
-}
+// IsTerminal reports whether f is a terminal.
+func IsTerminal(f *os.File) bool { return run.IsTerminal(f) }

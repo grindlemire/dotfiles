@@ -16,6 +16,8 @@ import (
 	"strings"
 	"time"
 
+	"golang.org/x/term"
+
 	"github.com/grindlemire/dotfiles/dot/internal/config"
 )
 
@@ -253,8 +255,8 @@ func Confirm(question string, def bool) bool {
 	}
 }
 
-// IsTerminal reports whether f is a character device (a terminal).
+// IsTerminal reports whether f is a terminal. It asks the terminal driver,
+// so other character devices, such as /dev/null, don't count.
 func IsTerminal(f *os.File) bool {
-	fi, err := f.Stat()
-	return err == nil && fi.Mode()&os.ModeCharDevice != 0
+	return term.IsTerminal(int(f.Fd()))
 }

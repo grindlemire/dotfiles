@@ -112,3 +112,21 @@ func TestGitState(t *testing.T) {
 		t.Errorf("CurrentBranch detached = %q", b)
 	}
 }
+
+// TestIsTerminal: /dev/null is a character device but not a terminal, and
+// neither is a pipe.
+func TestIsTerminal(t *testing.T) {
+	null, err := os.Open(os.DevNull)
+	runtest.Must(t, err)
+	defer null.Close()
+	if run.IsTerminal(null) {
+		t.Error("/dev/null counted as a terminal")
+	}
+	r, w, err := os.Pipe()
+	runtest.Must(t, err)
+	defer r.Close()
+	defer w.Close()
+	if run.IsTerminal(r) {
+		t.Error("a pipe counted as a terminal")
+	}
+}

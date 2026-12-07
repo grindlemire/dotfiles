@@ -404,3 +404,40 @@ func TestExistingFastForwards(t *testing.T) {
 		t.Error("local edit lost")
 	}
 }
+
+// TestInitArgs: chezmoi init may prompt only in an interactive, real run. A
+// dry run never prompts, even on a terminal, and neither does --yes or a run
+// without a terminal.
+func TestInitArgs(t *testing.T) {
+	cfg := config.Defaults("acme")
+	pub, priv := cfg.PublicRepo(), cfg.PrivateRepo()
+	noPrompt := func(args []string) bool {
+		s := strings.Join(args, " ")
+		return strings.Contains(s, "--no-tty") && strings.Contains(s, "--promptDefaults")
+	}
+	for _, c := range []struct {
+		name     string
+		o        options
+		tty      bool
+		noPrompt bool
+	}{
+		{"interactive", options{}, true, false},
+		{"dry run on a terminal", options{dryRun: true}, true, true},
+		{"--yes", options{yes: true}, true, true},
+		{"no terminal", options{}, false, true},
+	} {
+		got := initArgs(&c.o, cfg, pub, false, c.tty)
+		if noPrompt(got) != c.noPrompt {
+			t.Errorf("%s: %v", c.name, got)
+		}
+		if c.noPrompt && !strings.Contains(strings.Join(got, " "), "--promptString signing_key=") {
+			t.Errorf("%s: public source without signing_key=: %v", c.name, got)
+		}
+		if got := initArgs(&c.o, cfg, priv, false, c.tty); strings.Contains(strings.Join(got, " "), "signing_key") {
+			t.Errorf("%s: private source got signing_key: %v", c.name, got)
+		}
+	}
+	if got := strings.Join(initArgs(&options{}, cfg, pub, true, true), " "); got != "init --promptBool gui=true --promptString profile=full" {
+		t.Errorf("interactive args = %s", got)
+	}
+}

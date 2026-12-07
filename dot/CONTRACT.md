@@ -43,12 +43,17 @@ chezmoi data keys, set by `home/.chezmoi.toml.tmpl` in each source:
 | `.omarchy` | bool | template: Linux and `~/.local/share/omarchy` exists |
 | `.gui` | bool | `promptBoolOnce`; dots passes `--promptBool gui=<v>` |
 | `.profile` | `full` / `corp` | `promptStringOnce`; dots passes `--promptString profile=<v>` (corp never runs chezmoi, so in practice always `full`) |
-| `.signing_key` | string, may be empty | public source only: `promptStringOnce` (SSH public key for git signing, blank to skip); dots passes `--promptString signing_key=` under `--yes` |
+| `.signing_key` | string, may be empty | public source only: `promptStringOnce` (SSH public key for git signing, blank to skip); dots passes `--promptString signing_key=` whenever chezmoi mustn't prompt (see below) |
 | `.name`, `.email` | string | public source only: `promptStringOnce` (git identity; defaults `grindlemire` / `grindlemire@gmail.com`); dots may pass `--promptString name=<v>,email=<v>`, otherwise `--yes` takes the defaults |
 
 chezmoi matches `--promptBool`/`--promptString` on the prompt text, so every
 prompt's text is exactly its key (`gui`, `profile`, `signing_key`, `name`,
 `email`); a descriptive prompt would make a non-interactive init hang.
+
+`chezmoi init` prompts only in a real run on a terminal without `--yes`.
+Under `--yes`, under `--dry-run`, or when stdin isn't a terminal (asked of
+the terminal driver, so `/dev/null` doesn't count), dots passes `--no-tty
+--promptDefaults`, plus `--promptString signing_key=` for the public source.
 
 Both config templates set `mode = "symlink"`.
 
