@@ -578,3 +578,29 @@ func TestDryRunFetchFails(t *testing.T) {
 		t.Errorf("temporary files left behind: %v", left)
 	}
 }
+
+// TestArchPlan: with pacman updates pending, installing with pacman -S would
+// be a partial upgrade, so chezmoi and mise come from their releases and git
+// (which has none) waits for the upgrade.
+func TestArchPlan(t *testing.T) {
+	pkgs, dl, err := archPlan([]string{"chezmoi", "mise"}, 0)
+	if err != nil || strings.Join(pkgs, " ") != "chezmoi mise" || len(dl) != 0 {
+		t.Errorf("no updates: %v %v %v", pkgs, dl, err)
+	}
+	pkgs, dl, err = archPlan([]string{"chezmoi", "mise"}, 3)
+	if err != nil || len(pkgs) != 0 || strings.Join(dl, " ") != "chezmoi mise" {
+		t.Errorf("updates pending: %v %v %v", pkgs, dl, err)
+	}
+	if _, _, err = archPlan([]string{"git", "chezmoi"}, 3); err == nil || !strings.Contains(err.Error(), "pacman -Syu") {
+		t.Errorf("git with updates pending: %v", err)
+	}
+}
+
+func TestCountLines(t *testing.T) {
+	if n := countLines("a 1 -> 2\nb 3 -> 4\n\n"); n != 2 {
+		t.Errorf("countLines = %d", n)
+	}
+	if n := countLines(""); n != 0 {
+		t.Errorf("countLines(\"\") = %d", n)
+	}
+}

@@ -23,9 +23,10 @@ import (
 )
 
 // ensureTools installs whichever of names is missing: brew on macOS (when
-// brew exists), pacman on Arch, apt-get or dnf for git elsewhere, and
-// otherwise the GitHub release binary for chezmoi and mise, checked against
-// the release's checksums, into ~/.local/bin.
+// brew exists), pacman on Arch (unless updates are pending; see archPlan),
+// apt-get or dnf for git elsewhere, and otherwise the GitHub release binary
+// for chezmoi and mise, checked against the release's checksums, into
+// ~/.local/bin.
 func ensureTools(o *options, names ...string) error {
 	var missing []string
 	for _, n := range names {
@@ -49,7 +50,16 @@ func ensureTools(o *options, names ...string) error {
 		}
 		return run.Runner{}.Interactive(cmd[0], cmd[1:]...)
 	case isArch():
-		return systemInstall(o, "pacman", []string{"-S", "--needed", "--noconfirm"}, missing)
+		n := pacmanUpdates()
+		pkgs, dl, err := archPlan(missing, n)
+		if err != nil {
+			return err
+		}
+		if len(pkgs) > 0 {
+			return systemInstall(o, "pacman", []string{"-S", "--needed", "--noconfirm"}, pkgs)
+		}
+		fmt.Printf("pacman: %d updates pending; installing on top of them would be a partial upgrade, so %s come from their releases instead (run 'sudo pacman -Syu' to update)\n", n, strings.Join(dl, ", "))
+		missing = dl
 	}
 	var rest []string
 	for _, n := range missing {
@@ -108,6 +118,40 @@ func systemInstall(o *options, pm string, args, pkgs []string) error {
 		_ = run.Runner{}.Interactive(update[0], update[1:]...)
 	}
 	return run.Runner{}.Interactive(cmd[0], cmd[1:]...)
+}
+
+// archPlan splits the missing tools on Arch into those to install with
+// pacman and those to download. With updates pending, pacman -S would be a
+// partial upgrade (as home/'s 10-packages script also avoids), so nothing
+// goes through pacman: chezmoi and mise come from their releases, and git,
+// which has none, waits for the upgrade.
+func archPlan(missing []string, updates int) (pacman, download []string, err error) {
+	if updates == 0 {
+		return missing, nil, nil
+	}
+	for _, n := range missing {
+		if n == "git" {
+			return nil, nil, fmt.Errorf("git isn't installed and %d pacman updates are pending; installing now would be a partial upgrade, so run 'sudo pacman -Syu', then dots init again", updates)
+		}
+	}
+	return nil, missing, nil
+}
+
+// pacmanUpdates counts the updates pacman knows are pending (pacman -Qu,
+// against the last sync; it exits 1 when there are none).
+func pacmanUpdates() int {
+	out, _ := run.Runner{Timeout: 30 * time.Second}.Raw("pacman", "-Qu")
+	return countLines(out)
+}
+
+func countLines(s string) int {
+	n := 0
+	for _, l := range strings.Split(s, "\n") {
+		if strings.TrimSpace(l) != "" {
+			n++
+		}
+	}
+	return n
 }
 
 // isArch reports whether this is Arch Linux (Omarchy included).
