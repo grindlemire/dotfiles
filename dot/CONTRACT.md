@@ -43,7 +43,7 @@ chezmoi data keys, set by `home/.chezmoi.toml.tmpl` in each source:
 | `.omarchy` | bool | template: Linux and `~/.local/share/omarchy` exists |
 | `.gui` | bool | `promptBoolOnce`; dots passes `--promptBool gui=<v>` |
 | `.profile` | `full` / `corp` | `promptStringOnce`; dots passes `--promptString profile=<v>` (corp never runs chezmoi, so in practice always `full`) |
-| `.signing_key` | string, may be empty | public source only: `promptStringOnce` (SSH public key for git signing, blank to skip), defaulting to the `user.signingkey` git already has on the machine; dots never sets it, so when chezmoi mustn't prompt (see below) it keeps that default |
+| `.signing_key` | string, may be empty | public source only: `promptStringOnce` (SSH public key for git signing, blank to skip), defaulting to the `user.signingkey` git already has on the machine; dots never sets it, so when chezmoi mustn't prompt (see below) it keeps that default. On macOS with 1Password installed, git signs through 1Password (`op-ssh-sign`) only when the key isn't a file with its private half on disk (a literal key, or a `.pub` alone); a file key signs with `ssh-keygen` |
 | `.extras` | bool | public source only: `promptBoolOnce`, default yes on macOS and no elsewhere; links `~/.config/mise/conf.d/20-extras.toml` (tools only some machines want). A config written before this key existed counts as that default |
 | `.name`, `.email` | string | public source only: `promptStringOnce` (git identity; defaults `grindlemire` / `grindlemire@gmail.com`); when chezmoi mustn't prompt it takes the defaults |
 
@@ -292,7 +292,9 @@ differences are handled at run time.
 
 ## Secrets (`dots sec`)
 
-- Store: 1Password. Vaults `dev-global` and `dev-<machine>` (organization only).
+- Store: 1Password (an Individual plan is enough). Vaults `dev-global` and
+  `dev-<machine>`: the split only keeps things organized; nothing enforces
+  which machine reads which vault.
 - Profiles: `<private_dir>/profiles/<name>.toml` (name: letters, digits, `.`,
   `_`, `-`). Only `[env]` and `[ssh]` are allowed; unknown keys are an error.
 

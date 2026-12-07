@@ -12,8 +12,15 @@
 	format = ssh
 [gpg "ssh"]
 	allowedSignersFile = ~/.config/git/allowed_signers
+{{- /* 1Password signs only keys it holds. A key given as a file path whose
+       private half is on disk (x.pub next to x, or x itself) signs with
+       ssh-keygen, git's default; a literal key, or a .pub alone, is in
+       1Password. */ -}}
 {{- $opSign := "/Applications/1Password.app/Contents/MacOS/op-ssh-sign" }}
-{{- if and (eq .chezmoi.os "darwin") (stat $opSign) }}
+{{- $keyFile := "" }}
+{{- if hasPrefix "~/" $key }}{{ $keyFile = joinPath .chezmoi.homeDir (trimPrefix "~/" $key) }}{{ else if hasPrefix "/" $key }}{{ $keyFile = $key }}{{ end }}
+{{- $onDisk := and $keyFile (stat (trimSuffix ".pub" $keyFile)) }}
+{{- if and (eq .chezmoi.os "darwin") (stat $opSign) (not $onDisk) }}
 	program = {{ $opSign }}
 {{- end }}
 [commit]
