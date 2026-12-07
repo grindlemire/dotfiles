@@ -10,6 +10,7 @@ import (
 	"io/fs"
 	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -123,6 +124,13 @@ func checkTools(full bool, r *Report) {
 	}
 	for _, t := range tools {
 		p, ok := run.Look(t.name)
+		if t.name == "gs" {
+			p, ok = run.GitStack()
+			if other, err := exec.LookPath("gs"); !ok && err == nil {
+				r.add(Warn, "gs: %s isn't GitStack's gs (Ghostscript?); %s", config.Collapse(other), t.why)
+				continue
+			}
+		}
 		switch {
 		case ok:
 			r.add(OK, "%s: %s", t.name, config.Collapse(p))

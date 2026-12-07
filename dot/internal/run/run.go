@@ -180,11 +180,15 @@ func ExitCode(err error) int {
 }
 
 // Look finds a program: $DOT_CHEZMOI or $DOT_MISE for those two if set, else
-// PATH, else ~/.local/bin, where dots installs tools it downloads.
+// PATH, else ~/.local/bin, where dots installs tools it downloads. gs is
+// GitStack's gs only (see GitStack), never Ghostscript.
 func Look(name string) (string, bool) {
 	if strings.ContainsRune(name, filepath.Separator) {
 		_, err := os.Stat(name)
 		return name, err == nil
+	}
+	if name == "gs" {
+		return GitStack()
 	}
 	if name == "chezmoi" || name == "mise" {
 		if p := os.Getenv("DOT_" + strings.ToUpper(name)); p != "" {

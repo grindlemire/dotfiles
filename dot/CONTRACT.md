@@ -233,6 +233,13 @@ Code layout: `cmd/dots/main.go` dispatches to `internal/<command>.Main(args
 package owns its command; shared helpers go in `internal/run` (running
 processes) and `internal/fsx` (safe linking).
 
+`gs` always means GitStack's gs. On Linux `/usr/bin/gs` is often
+Ghostscript, which can sit at its interactive prompt, so dots runs or
+reports a gs only after `run.GitStack` has found it: the first gs on PATH,
+then `~/.local/bin/gs`, whose `gs --version` (stdin on `/dev/null`, a 5s
+timeout) prints a line starting `gs ` (`gs version X`; Ghostscript prints a
+bare version).
+
 ## Corp profile
 
 `dots init --profile corp` does not install or run chezmoi or mise and never

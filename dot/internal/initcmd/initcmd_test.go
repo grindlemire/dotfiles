@@ -445,7 +445,7 @@ func TestInitArgs(t *testing.T) {
 
 // captureStdout returns what f prints to os.Stdout (child processes
 // included).
-func captureStdout(t *testing.T, f func()) string {
+func captureOutput(t *testing.T, f func()) string {
 	t.Helper()
 	r, w, err := os.Pipe()
 	runtest.Must(t, err)
@@ -522,7 +522,7 @@ func TestDryRunFetchesChezmoi(t *testing.T) {
 	runtest.Write(t, czConfig, mine)
 	before := files(t, home)
 	var code int
-	out := captureStdout(t, func() { code = Main(args) })
+	out := captureOutput(t, func() { code = Main(args) })
 	if code != 0 {
 		t.Fatalf("dry run exited %d:\n%s", code, out)
 	}
@@ -565,7 +565,7 @@ func TestDryRunFetchFails(t *testing.T) {
 	defer func(f func(string) (string, error)) { fetchChezmoi = f }(fetchChezmoi)
 	fetchChezmoi = func(string) (string, error) { return "", fmt.Errorf("no network") }
 	var code int
-	out := captureStdout(t, func() { code = Main(args) })
+	out := captureOutput(t, func() { code = Main(args) })
 	if code != 0 {
 		t.Fatalf("dry run exited %d:\n%s", code, out)
 	}

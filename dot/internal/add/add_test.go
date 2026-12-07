@@ -576,3 +576,27 @@ func TestAddWithRealChezmoiCheckFails(t *testing.T) {
 		}
 	}
 }
+
+// TestLookPathGitStack: dots add's gs is GitStack's, never Ghostscript.
+func TestLookPathGitStack(t *testing.T) {
+	dir := t.TempDir()
+	gs := filepath.Join(dir, "gs")
+	if err := os.WriteFile(gs, []byte("#!/bin/sh\necho 10.08.0\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", dir)
+	t.Setenv("PATH", dir+":/usr/bin:/bin")
+	if p, err := lookPath("gs"); err == nil {
+		t.Errorf("lookPath took Ghostscript: %s", p)
+	}
+	if err := os.WriteFile(gs, []byte("#!/bin/sh\necho gs version 0.22.0\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+":/bin:/usr/bin") // a new PATH, so not cached
+	if p, err := lookPath("gs"); err != nil || p != gs {
+		t.Errorf("lookPath = %q, %v; want %s", p, err, gs)
+	}
+	if _, err := lookPath("sh"); err != nil {
+		t.Errorf("lookPath(sh): %v", err)
+	}
+}

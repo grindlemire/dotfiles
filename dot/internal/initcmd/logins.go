@@ -19,9 +19,16 @@ type login struct {
 
 var logins = []login{
 	{"gh", "gh auth login", func() bool { return quick("gh", "auth", "status", "--hostname", "github.com") }},
-	{"gs", "gs login", func() bool { return quick("gs", "whoami") }},
+	{"gs", "gs login", gsLoggedIn},
 	{"op", "open the 1Password app and turn on its CLI integration, or op signin", func() bool { return quick("op", "whoami") }},
 	{"claude", "run claude and log in", claudeLoggedIn},
+}
+
+// gsLoggedIn asks GitStack's gs (never Ghostscript, which may wait at its
+// prompt).
+func gsLoggedIn() bool {
+	p, ok := run.GitStack()
+	return ok && quick(p, "whoami")
 }
 
 func quick(name string, args ...string) bool {

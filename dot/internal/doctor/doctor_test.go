@@ -1,6 +1,8 @@
 package doctor
 
 import (
+	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -48,5 +50,20 @@ func TestCorpRepoChecks(t *testing.T) {
 	}
 	if strings.Contains(out.String(), "chezmoi") || strings.Contains(out.String(), "ssh agent") {
 		t.Errorf("corp doctor checked full-profile things:\n%s", out.String())
+	}
+}
+
+// TestGhostscriptIsNotGitStack: a gs on PATH that is Ghostscript is reported
+// as such, not as GitStack's gs.
+func TestGhostscriptIsNotGitStack(t *testing.T) {
+	home := runtest.FakeHome(t)
+	gs := filepath.Join(home, "bin", "gs")
+	runtest.Write(t, gs, "#!/bin/sh\necho 10.08.0\n")
+	runtest.Must(t, os.Chmod(gs, 0o755))
+	t.Setenv("PATH", filepath.Dir(gs)+":/usr/bin:/bin")
+	var out strings.Builder
+	checkTools(true, &Report{out: &out})
+	if !strings.Contains(out.String(), "isn't GitStack's gs") {
+		t.Errorf("Ghostscript not called out:\n%s", out.String())
 	}
 }

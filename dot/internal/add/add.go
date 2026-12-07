@@ -17,6 +17,7 @@ import (
 
 	"github.com/grindlemire/dotfiles/dot/internal/check"
 	"github.com/grindlemire/dotfiles/dot/internal/config"
+	"github.com/grindlemire/dotfiles/dot/internal/run"
 )
 
 const usage = `usage: dots add <path> [--public | --private] [--dry-run]
@@ -94,13 +95,25 @@ func Main(args []string) int {
 	cwd, _ := os.Getwd()
 	env := Env{
 		Config: cfg, Home: config.Home(), Cwd: cwd, In: os.Stdin, Out: os.Stdout,
-		Run: execRunner, LookPath: exec.LookPath, Check: check.Files,
+		Run: execRunner, LookPath: lookPath, Check: check.Files,
 	}
 	if err := Add(env, opts); err != nil {
 		fmt.Fprintf(os.Stderr, "dots add: %v\n", err)
 		return 1
 	}
 	return 0
+}
+
+// lookPath is exec.LookPath, except that gs is GitStack's gs only: on Linux
+// gs is often Ghostscript.
+func lookPath(name string) (string, error) {
+	if name == "gs" {
+		if p, ok := run.GitStack(); ok {
+			return p, nil
+		}
+		return "", exec.ErrNotFound
+	}
+	return exec.LookPath(name)
 }
 
 var errHelp = errors.New("help")
@@ -609,7 +622,7 @@ func offerReview(env Env, in *bufio.Reader, r repo, files []string, tilde, rel s
 		def := defaultBranch(env, r.dir)
 		onDefault = def == "" || strings.TrimSpace(string(cur)) == def
 	}
-	_, gsErr := env.LookPath("gs")
+	gsPath, gsErr := env.LookPath("gs")
 	useGS := gsErr == nil && gitstackBacked(env, r.dir)
 
 	tool := "git"
@@ -642,7 +655,11 @@ func offerReview(env Env, in *bufio.Reader, r repo, files []string, tilde, rel s
 	}
 	for _, c := range cmds {
 		fmt.Fprintf(w, "$ %s\n", shellJoin(c))
-		out, err := env.Run(r.dir, c[0], c[1:]...)
+		name := c[0]
+		if name == "gs" {
+			name = gsPath // the gs that was checked, not whichever is first on PATH
+		}
+		out, err := env.Run(r.dir, name, c[1:]...)
 		w.Write(out)
 		if err != nil {
 			return fmt.Errorf("%s: %v", shellJoin(c), err)
