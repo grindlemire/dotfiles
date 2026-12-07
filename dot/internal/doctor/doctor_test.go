@@ -115,3 +115,20 @@ func TestLeftoverLinks(t *testing.T) {
 		t.Errorf("got %q\nwant %q", got, want)
 	}
 }
+
+func TestDotsCopies(t *testing.T) {
+	a, b := t.TempDir(), t.TempDir()
+	for _, d := range []string{a, b} {
+		runtest.Write(t, filepath.Join(d, "dots"), "#!/bin/sh\n")
+		runtest.Must(t, os.Chmod(filepath.Join(d, "dots"), 0o755))
+	}
+	// the same folder twice counts once
+	got := dotsCopies(strings.Join([]string{a, b, a, filepath.Join(a, "missing")}, string(os.PathListSeparator)))
+	want := []string{filepath.Join(a, "dots"), filepath.Join(b, "dots")}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("got %q, want %q", got, want)
+	}
+	if got := dotsCopies(a); len(got) != 1 {
+		t.Errorf("one copy: %q", got)
+	}
+}

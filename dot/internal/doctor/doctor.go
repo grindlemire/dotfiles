@@ -89,6 +89,7 @@ func Main(args []string) int {
 // Run runs every check.
 func Run(cfg config.Config, r *Report) {
 	full := cfg.Profile == "full"
+	checkDotsCopies(r)
 	checkTools(full, r)
 	checkRepos(cfg, r)
 	checkBehind(cfg, r)
@@ -142,6 +143,50 @@ func checkTools(full bool, r *Report) {
 			r.add(Warn, "%s: not installed (%s)", t.name, t.why)
 		}
 	}
+}
+
+// checkDotsCopies warns when more than one dots is on PATH: the first one
+// runs, and an old copy (an earlier go install that went to another folder)
+// quietly hides fixes.
+func checkDotsCopies(r *Report) {
+	copies := dotsCopies(os.Getenv("PATH"))
+	if len(copies) < 2 {
+		return
+	}
+	var shown []string
+	for _, c := range copies {
+		shown = append(shown, config.Collapse(c))
+	}
+	r.add(Warn, "dots: %d copies on PATH; the first runs: %s (remove the stale ones; go install puts dots in ~/go/bin)",
+		len(copies), strings.Join(shown, ", "))
+}
+
+// dotsCopies lists every executable named dots in the folders of path, in
+// PATH order, each file once (a folder listed twice, or two links to one file,
+// count once).
+func dotsCopies(path string) []string {
+	var out []string
+	seen := map[string]bool{}
+	for _, dir := range filepath.SplitList(path) {
+		if dir == "" {
+			continue
+		}
+		p := filepath.Join(dir, "dots")
+		fi, err := os.Stat(p)
+		if err != nil || fi.IsDir() || fi.Mode().Perm()&0o111 == 0 {
+			continue
+		}
+		real, err := filepath.EvalSymlinks(p)
+		if err != nil {
+			real = p
+		}
+		if seen[real] {
+			continue
+		}
+		seen[real] = true
+		out = append(out, p)
+	}
+	return out
 }
 
 func orDefault(s, d string) string {
@@ -258,6 +303,17 @@ func list(items []string, max int) string {
 }
 
 // checkPlan runs the safe-apply plan (no changes) and reports skips.
+// skipAdvice is what to do about skipped targets: adopt for a git or ssh
+// config, else move it aside or force it.
+func skipAdvice(skips []string) string {
+	for _, s := range skips {
+		if _, ok := apply.AdoptableFor(s); ok {
+			return "dots adopt <path> keeps a git or ssh config's settings; otherwise move it aside or dots apply --force <path>"
+		}
+	}
+	return "move aside or dots apply --force <path>"
+}
+
 func checkPlan(cfg config.Config, r *Report) {
 	repos := fsx.NewRepos(cfg.RepoDirs()...)
 	for _, repo := range cfg.Repos() {
@@ -280,8 +336,8 @@ func checkPlan(cfg config.Config, r *Report) {
 		changes, _ := plan.Counts()
 		switch {
 		case len(skips) > 0:
-			r.add(Warn, "%s apply: %d target(s) skipped because something else is there: %s (move aside or dots apply --force <path>)",
-				repo.Name, len(skips), list(skips, 5))
+			r.add(Warn, "%s apply: %d target(s) skipped because something else is there: %s (%s)",
+				repo.Name, len(skips), list(skips, 5), skipAdvice(plan.Skips))
 		case changes > 0:
 			r.add(Warn, "%s apply: %d change(s) not applied yet (dots apply)", repo.Name, changes)
 		default:
