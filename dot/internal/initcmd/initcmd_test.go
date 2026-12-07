@@ -149,7 +149,7 @@ func fixture(t *testing.T) *runtest.Remote {
 	r.Commit(t, ".chezmoiroot", "home\n")
 	r.Commit(t, "home/.chezmoi.toml.tmpl", `{{- $gui := promptBoolOnce . "gui" "gui" -}}
 {{- $profile := promptStringOnce . "profile" "profile" -}}
-{{- $sk := promptStringOnce . "signing_key" "signing_key" -}}
+{{- $sk := promptStringOnce . "signing_key" "signing_key" "" -}}
 {{- $name := promptStringOnce . "name" "name" "acme" -}}
 mode = "symlink"
 [data]
@@ -408,10 +408,11 @@ func TestExistingFastForwards(t *testing.T) {
 
 // TestInitArgs: chezmoi init may prompt only in an interactive, real run. A
 // dry run never prompts, even on a terminal, and neither does --yes or a run
-// without a terminal.
+// without a terminal. The signing key is never forced: its prompt has its own
+// default (the key git already has), and forcing it empty would wipe that key
+// on every --yes run.
 func TestInitArgs(t *testing.T) {
 	cfg := config.Defaults("acme")
-	pub, priv := cfg.PublicRepo(), cfg.PrivateRepo()
 	noPrompt := func(args []string) bool {
 		s := strings.Join(args, " ")
 		return strings.Contains(s, "--no-tty") && strings.Contains(s, "--promptDefaults")
@@ -427,18 +428,15 @@ func TestInitArgs(t *testing.T) {
 		{"--yes", options{yes: true}, true, true},
 		{"no terminal", options{}, false, true},
 	} {
-		got := initArgs(&c.o, cfg, pub, false, c.tty)
+		got := initArgs(&c.o, cfg, false, c.tty)
 		if noPrompt(got) != c.noPrompt {
 			t.Errorf("%s: %v", c.name, got)
 		}
-		if c.noPrompt && !strings.Contains(strings.Join(got, " "), "--promptString signing_key=") {
-			t.Errorf("%s: public source without signing_key=: %v", c.name, got)
-		}
-		if got := initArgs(&c.o, cfg, priv, false, c.tty); strings.Contains(strings.Join(got, " "), "signing_key") {
-			t.Errorf("%s: private source got signing_key: %v", c.name, got)
+		if strings.Contains(strings.Join(got, " "), "signing_key") {
+			t.Errorf("%s: signing_key forced: %v", c.name, got)
 		}
 	}
-	if got := strings.Join(initArgs(&options{}, cfg, pub, true, true), " "); got != "init --promptBool gui=true --promptString profile=full" {
+	if got := strings.Join(initArgs(&options{}, cfg, true, true), " "); got != "init --promptBool gui=true --promptString profile=full" {
 		t.Errorf("interactive args = %s", got)
 	}
 }

@@ -43,7 +43,7 @@ chezmoi data keys, set by `home/.chezmoi.toml.tmpl` in each source:
 | `.omarchy` | bool | template: Linux and `~/.local/share/omarchy` exists |
 | `.gui` | bool | `promptBoolOnce`; dots passes `--promptBool gui=<v>` |
 | `.profile` | `full` / `corp` | `promptStringOnce`; dots passes `--promptString profile=<v>` (corp never runs chezmoi, so in practice always `full`) |
-| `.signing_key` | string, may be empty | public source only: `promptStringOnce` (SSH public key for git signing, blank to skip), defaulting to the `user.signingkey` git already has on the machine, so `--promptDefaults` keeps it |
+| `.signing_key` | string, may be empty | public source only: `promptStringOnce` (SSH public key for git signing, blank to skip), defaulting to the `user.signingkey` git already has on the machine; dots never sets it, so when chezmoi mustn't prompt (see below) it keeps that default |
 | `.extras` | bool | public source only: `promptBoolOnce`, default yes on macOS and no elsewhere; links `~/.config/mise/conf.d/20-extras.toml` (tools only some machines want). A config written before this key existed counts as that default |
 | `.name`, `.email` | string | public source only: `promptStringOnce` (git identity; defaults `grindlemire` / `grindlemire@gmail.com`); dots may pass `--promptString name=<v>,email=<v>`, otherwise `--yes` takes the defaults |
 
@@ -54,7 +54,7 @@ prompt's text is exactly its key (`gui`, `profile`, `signing_key`, `name`,
 `chezmoi init` prompts only in a real run on a terminal without `--yes`.
 Under `--yes`, under `--dry-run`, or when stdin isn't a terminal (asked of
 the terminal driver, so `/dev/null` doesn't count), dots passes `--no-tty
---promptDefaults`, plus `--promptString signing_key=` for the public source.
+--promptDefaults`.
 
 Both config templates set `mode = "symlink"`.
 

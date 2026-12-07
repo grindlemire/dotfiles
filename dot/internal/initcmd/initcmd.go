@@ -292,7 +292,7 @@ func chezmoiInitApply(o *options, cfg config.Config, repo config.Repo, gui bool)
 	}
 	c := apply.NewChezmoi(cfg, repo, o.yes)
 	c.Env = append(c.Env, "DOT_GUI="+strconv.FormatBool(gui))
-	if err := c.Stream(initArgs(o, cfg, repo, gui, run.StdinIsTerminal())...); err != nil {
+	if err := c.Stream(initArgs(o, cfg, gui, run.StdinIsTerminal())...); err != nil {
 		return fmt.Errorf("chezmoi init: %w", err)
 	}
 	if !repo.Private && !o.dryRun {
@@ -312,13 +312,10 @@ func chezmoiInitApply(o *options, cfg config.Config, repo config.Repo, gui bool)
 // initArgs is the chezmoi init command line. chezmoi may prompt only in a
 // real run on a terminal without --yes: a dry run never prompts, so it takes
 // the defaults like --yes does.
-func initArgs(o *options, cfg config.Config, repo config.Repo, gui, tty bool) []string {
+func initArgs(o *options, cfg config.Config, gui, tty bool) []string {
 	args := []string{"init", "--promptBool", "gui=" + strconv.FormatBool(gui), "--promptString", "profile=" + cfg.Profile}
 	if o.yes || o.dryRun || !tty {
 		args = append(args, "--no-tty", "--promptDefaults")
-		if !repo.Private {
-			args = append(args, "--promptString", "signing_key=")
-		}
 	}
 	return args
 }
