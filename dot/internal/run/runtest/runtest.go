@@ -3,6 +3,7 @@
 package runtest
 
 import (
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -91,6 +92,37 @@ func (r *Remote) Commit(t *testing.T, file, content string) {
 	Write(t, filepath.Join(r.work, file), content)
 	Git(t, r.work, "add", "-A")
 	Git(t, r.work, "commit", "--quiet", "-m", "change "+file)
+	Git(t, r.work, "push", "--quiet", "origin", "main")
+}
+
+// CommitTree copies the folder src (files keep their mode) to dst in the
+// work tree and pushes it as one commit.
+func (r *Remote) CommitTree(t *testing.T, src, dst string) {
+	t.Helper()
+	Must(t, filepath.WalkDir(src, func(p string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		rel, err := filepath.Rel(src, p)
+		if err != nil {
+			return err
+		}
+		info, err := d.Info()
+		if err != nil {
+			return err
+		}
+		data, err := os.ReadFile(p)
+		if err != nil {
+			return err
+		}
+		to := filepath.Join(r.work, dst, rel)
+		if err := os.MkdirAll(filepath.Dir(to), 0o755); err != nil {
+			return err
+		}
+		return os.WriteFile(to, data, info.Mode().Perm())
+	}))
+	Git(t, r.work, "add", "-A")
+	Git(t, r.work, "commit", "--quiet", "-m", "add "+dst)
 	Git(t, r.work, "push", "--quiet", "origin", "main")
 }
 
