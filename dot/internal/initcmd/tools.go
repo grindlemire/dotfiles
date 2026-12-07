@@ -46,7 +46,7 @@ func ensureTools(o *options, names ...string) error {
 			return nil
 		}
 		if !o.yes && !run.Confirm(fmt.Sprintf("Install %s with: %s?", strings.Join(missing, ", "), line), true) {
-			return fmt.Errorf("%s not installed; install it and run dots init again", strings.Join(missing, ", "))
+			return notInstalled(missing)
 		}
 		return run.Runner{}.Interactive(cmd[0], cmd[1:]...)
 	case isArch():
@@ -108,7 +108,7 @@ func systemInstall(o *options, pm string, args, pkgs []string) error {
 		return nil
 	}
 	if !o.yes && !run.Confirm(fmt.Sprintf("Install %s with: %s?", strings.Join(pkgs, ", "), line), true) {
-		return fmt.Errorf("%s not installed; install it and run dots init again", strings.Join(pkgs, ", "))
+		return notInstalled(pkgs)
 	}
 	if pm == "apt-get" {
 		update := []string{"apt-get", "update"}
@@ -118,6 +118,12 @@ func systemInstall(o *options, pm string, args, pkgs []string) error {
 		_ = run.Runner{}.Interactive(update[0], update[1:]...)
 	}
 	return run.Runner{}.Interactive(cmd[0], cmd[1:]...)
+}
+
+// notInstalled is the error when the user (or the lack of a terminal to
+// ask on) said no to installing tools.
+func notInstalled(tools []string) error {
+	return fmt.Errorf("%s not installed; install it and run dots init again (dots init --yes installs without asking)", strings.Join(tools, ", "))
 }
 
 // archPlan splits the missing tools on Arch into those to install with

@@ -240,20 +240,30 @@ func quote(s string) string {
 // still the terminal. Tests replace it.
 var StdinIsTerminal = func() bool { return IsTerminal(os.Stdin) }
 
+// Where Confirm reads answers and writes questions; tests replace them.
+var (
+	confirmIn  io.Reader = os.Stdin
+	confirmOut io.Writer = os.Stderr
+)
+
 // Confirm asks a yes/no question on the terminal. def is the answer for an
-// empty line. It returns def when stdin is not a terminal.
+// empty line. Without a terminal on stdin, or when no answer can be read,
+// nobody said yes: it says it couldn't ask and returns false, whatever def
+// is. Callers handle --yes themselves, before asking.
 func Confirm(question string, def bool) bool {
-	if !StdinIsTerminal() {
-		return def
-	}
 	hint := "[y/N]"
 	if def {
 		hint = "[Y/n]"
 	}
-	fmt.Fprintf(os.Stderr, "%s %s ", question, hint)
-	line, err := bufio.NewReader(os.Stdin).ReadString('\n')
-	if err != nil {
-		return def
+	if !StdinIsTerminal() {
+		fmt.Fprintf(confirmOut, "%s %s no terminal to ask; skipping\n", question, hint)
+		return false
+	}
+	fmt.Fprintf(confirmOut, "%s %s ", question, hint)
+	line, err := bufio.NewReader(confirmIn).ReadString('\n')
+	if err != nil && line == "" {
+		fmt.Fprintln(confirmOut, "\nno answer; skipping")
+		return false
 	}
 	switch strings.ToLower(strings.TrimSpace(line)) {
 	case "":

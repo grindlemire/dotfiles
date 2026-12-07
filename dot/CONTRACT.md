@@ -229,6 +229,13 @@ latest release (checksum verified) into a temporary folder for the plan and
 says so. If that fetch fails, it says installing chezmoi is the first change
 and a dry run after that shows the rest.
 
+Questions dots asks itself (installing a missing tool, the gh login,
+adopting a config) read the answer from stdin. Without a terminal there,
+or when no answer can be read, the answer is no, whatever the question's
+default: dots prints the question with `no terminal to ask; skipping` and
+goes on without it. `--yes` answers yes where the command has it (and
+never adopts).
+
 Exit codes: 0 success, 1 failure, 2 usage error. Every command that changes
 anything supports `--dry-run` or is itself read-only.
 
