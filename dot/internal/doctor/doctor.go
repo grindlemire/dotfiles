@@ -404,6 +404,9 @@ func leftoverLinks(home string, repos fsx.Repos, managed map[string]bool) [][2]s
 					continue
 				}
 				seen[p] = true
+				if repos.IsClone(p) {
+					continue // the configured clone path, linking to the real clone
+				}
 				dest, err := fsx.LinkDest(p)
 				if err == nil && repos.Contains(dest) && !managed[p] {
 					links = append(links, [2]string{p, dest})

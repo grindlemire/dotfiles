@@ -142,6 +142,21 @@ func TestLeftoverLinks(t *testing.T) {
 	}
 }
 
+// A clone configured at ~/dotfiles that links to where the repo really lives
+// is the clone, not a leftover.
+func TestLeftoverLinksSkipsCloneLinks(t *testing.T) {
+	home := runtest.FakeHome(t)
+	h := func(p string) string { return filepath.Join(home, p) }
+	real := h("code/personal/dotfiles")
+	runtest.Write(t, filepath.Join(real, "home/dot_zshrc"), "\n")
+	runtest.Must(t, os.Symlink(real, h("dotfiles")))
+
+	repos := fsx.NewRepos(h("dotfiles"), h("dotfiles-private"))
+	if got := leftoverLinks(home, repos, map[string]bool{}); len(got) != 0 {
+		t.Errorf("got %q, want no leftovers", got)
+	}
+}
+
 func TestDotsCopies(t *testing.T) {
 	a, b := t.TempDir(), t.TempDir()
 	for _, d := range []string{a, b} {

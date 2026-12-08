@@ -64,6 +64,18 @@ func (r Repos) Contains(path string) bool {
 	return false
 }
 
+// IsClone reports whether path is itself one of the clones, as configured or
+// resolved (such as ~/dotfiles when it links to ~/code/personal/dotfiles).
+func (r Repos) IsClone(path string) bool {
+	path = filepath.Clean(path)
+	for _, root := range r.roots {
+		if path == root {
+			return true
+		}
+	}
+	return false
+}
+
 func (r Repos) containsLexical(p string) bool {
 	p = filepath.Clean(p)
 	for _, root := range r.roots {
