@@ -356,6 +356,36 @@ func TestDownloadRelease(t *testing.T) {
 // TestExistingFastForwards: an existing clone that is clean and on its default
 // branch is moved up to its upstream, so init applies current files; anything
 // else is left alone, and --dry-run only says what it would do.
+func TestUseRepoHooks(t *testing.T) {
+	home := runtest.FakeHome(t)
+	remote := runtest.NewRemote(t)
+	dir := filepath.Join(home, "dotfiles")
+	remote.Clone(t, dir)
+	hooksPath := func() string {
+		out, _ := run.Runner{Dir: dir}.Output("git", "config", "--local", "--get", "core.hooksPath")
+		return strings.TrimSpace(out)
+	}
+
+	useRepoHooks("dotfiles", dir, false)
+	if got := hooksPath(); got != "" {
+		t.Fatalf("no hooks/pre-commit: hooksPath %q, want unset", got)
+	}
+	runtest.Write(t, filepath.Join(dir, "hooks", "pre-commit"), "#!/bin/sh\n")
+	useRepoHooks("dotfiles", dir, true)
+	if got := hooksPath(); got != "" {
+		t.Fatalf("dry run set hooksPath %q", got)
+	}
+	useRepoHooks("dotfiles", dir, false)
+	if got := hooksPath(); got != "hooks" {
+		t.Fatalf("hooksPath %q, want hooks", got)
+	}
+	runtest.Git(t, dir, "config", "--local", "core.hooksPath", "elsewhere")
+	useRepoHooks("dotfiles", dir, false)
+	if got := hooksPath(); got != "elsewhere" {
+		t.Fatalf("an existing hooksPath was changed to %q", got)
+	}
+}
+
 func TestExistingFastForwards(t *testing.T) {
 	home := runtest.FakeHome(t)
 	remote := runtest.NewRemote(t)

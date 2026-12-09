@@ -184,6 +184,7 @@ func initFull(o *options, cfg config.Config) error {
 	if err := clonePublic(o, &cfg); err != nil {
 		return err
 	}
+	useRepoHooks("dotfiles", cfg.PublicDir, o.dryRun)
 
 	privateOK := false
 	if o.noPrivate {

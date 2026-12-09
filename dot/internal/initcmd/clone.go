@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/grindlemire/dotfiles/dot/internal/config"
 	"github.com/grindlemire/dotfiles/dot/internal/run"
@@ -53,6 +54,28 @@ func existing(o *options, name, dir string) (bool, error) {
 		return false, fmt.Errorf("%s exists and isn't a git clone; move it aside", config.Collapse(dir))
 	}
 	return false, nil // an empty folder: clone into it
+}
+
+// useRepoHooks points the clone's core.hooksPath at its hooks/ folder, so
+// hooks/pre-commit (the leak check) runs on every commit there. A hooksPath
+// that is already set is left alone.
+func useRepoHooks(name, dir string, dryRun bool) {
+	if _, err := os.Stat(filepath.Join(dir, "hooks", "pre-commit")); err != nil {
+		return
+	}
+	g := run.Runner{Dir: dir}
+	if cur, _ := g.Output("git", "config", "--local", "--get", "core.hooksPath"); strings.TrimSpace(cur) != "" {
+		return
+	}
+	if dryRun {
+		fmt.Printf("%s: would set core.hooksPath=hooks, so commits run its leak check\n", name)
+		return
+	}
+	if _, err := g.Output("git", "config", "--local", "core.hooksPath", "hooks"); err != nil {
+		fmt.Printf("%s: couldn't set core.hooksPath (commits skip its leak check): %v\n", name, err)
+		return
+	}
+	fmt.Printf("%s: core.hooksPath=hooks, so commits run its leak check\n", name)
 }
 
 // clonePublic clones the public repo anonymously from public_remote, falling
