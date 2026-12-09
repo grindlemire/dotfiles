@@ -30,6 +30,9 @@ packages:
       - stockfish
       - tree
       - wget
+      # vhs (from mise) records through these
+      - ttyd
+      - ffmpeg
     # GUI apps, only when gui = true
     casks:
       - 1password
@@ -60,6 +63,9 @@ packages:
       - libpcap
       - tree
       - wget
+      # vhs (from mise) records through these
+      - ttyd
+      - ffmpeg
 
   # Debian and Ubuntu (headless boxes): enough to run the shell and mise
   apt:
