@@ -11,6 +11,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"regexp"
 	"strings"
 	"time"
 )
@@ -127,7 +128,7 @@ func (o *Op) Inject(ctx context.Context, refs []string) (map[string]string, erro
 	cmd.Stdout = &out
 	cmd.Stderr = &errb
 	if err := cmd.Run(); err != nil {
-		return nil, fmt.Errorf("op inject could not read %s: %v: %s", strings.Join(refs, ", "), err, firstLine(errb.String()))
+		return nil, fmt.Errorf("op inject could not read %s: %v: %s%s", strings.Join(refs, ", "), err, firstLine(errb.String()), missingHint(errb.String(), refs))
 	}
 	vals, err := parseInjected(out.String(), nonce, refs)
 	out.Reset()
@@ -171,6 +172,33 @@ func dedupe(refs []string) []string {
 		}
 	}
 	return out
+}
+
+var (
+	opMissing = regexp.MustCompile(`isn't an item|isn't a vault|isn't a field|does not have a field|could not find`)
+	opRef     = regexp.MustCompile(`'(op://[^']+)'`)
+)
+
+// missingHint says what to make in 1Password when op's error says a vault,
+// item or field doesn't exist: the ref op names, else every ref.
+func missingHint(stderr string, refs []string) string {
+	if !opMissing.MatchString(stderr) {
+		return ""
+	}
+	if m := opRef.FindStringSubmatch(stderr); m != nil {
+		refs = []string{m[1]}
+	}
+	var adds []string
+	for _, r := range refs {
+		parts := strings.SplitN(strings.TrimPrefix(r, "op://"), "/", 3)
+		if len(parts) == 3 {
+			adds = append(adds, fmt.Sprintf("item %q with field %q in vault %q", parts[1], parts[2], parts[0]))
+		}
+	}
+	if len(adds) == 0 {
+		return ""
+	}
+	return "\nif it isn't in 1Password yet, add " + strings.Join(adds, "; ") + " (dots sec reads it from then on)"
 }
 
 func firstLine(s string) string {

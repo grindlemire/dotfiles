@@ -558,3 +558,17 @@ func TestShellQuote(t *testing.T) {
 }
 
 func itoa(n int) string { return strconv.Itoa(n) }
+
+func TestMissingHint(t *testing.T) {
+	refs := []string{"op://dev-global/GitHub/GH_TOKEN", "op://dev-global/Railway/RAILWAY_API_TOKEN"}
+	got := missingHint(`[ERROR] could not read secret 'op://dev-global/Railway/RAILWAY_API_TOKEN': "Railway" isn't an item in the "dev-global" vault`, refs)
+	if !strings.Contains(got, `item "Railway" with field "RAILWAY_API_TOKEN" in vault "dev-global"`) || strings.Contains(got, "GitHub") {
+		t.Errorf("hint for the named ref: %q", got)
+	}
+	if got := missingHint(`"dev-global" isn't a vault in this account`, refs[:1]); !strings.Contains(got, `item "GitHub"`) {
+		t.Errorf("hint without a named ref: %q", got)
+	}
+	if got := missingHint("[ERROR] account is not signed in", refs); got != "" {
+		t.Errorf("no hint when nothing is missing: %q", got)
+	}
+}
