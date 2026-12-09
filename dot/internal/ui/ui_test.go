@@ -43,6 +43,22 @@ func TestSummaryAllGood(t *testing.T) {
 	}
 }
 
+func TestSummaryBroken(t *testing.T) {
+	var b bytes.Buffer
+	p := New(&b)
+	p.Fail("x")
+	p.Summary("Done.")
+	if want := "            ✗ x\n\n  1 broken\n"; b.String() != want {
+		t.Errorf("got %q, want %q", b.String(), want)
+	}
+	p.Warn("y")
+	b.Reset()
+	p.Summary("Done.")
+	if want := "\n  1 broken, 1 to look at\n"; b.String() != want {
+		t.Errorf("got %q, want %q", b.String(), want)
+	}
+}
+
 func TestSectionQuietAndVerbose(t *testing.T) {
 	for _, tc := range []struct {
 		name    string

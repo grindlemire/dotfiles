@@ -46,6 +46,10 @@ func Main(args []string) int {
 		return 1
 	}
 	before := outdated()
+	if len(before) > 0 {
+		// mise runs quietly, so say what's happening before the wait.
+		p.Info("upgrading %d, this can take a few minutes: %s", len(before), ui.List(before, 6))
+	}
 	code := 0
 	// mise asks nothing: its output is shown only when it fails.
 	var log bytes.Buffer

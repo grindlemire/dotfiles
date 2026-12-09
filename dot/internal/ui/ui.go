@@ -120,8 +120,12 @@ func (p *Printer) Summary(done string) {
 		p.Blank()
 		fmt.Fprintf(p.w, "  %s\n", done)
 	case p.fails > 0:
+		msg := fmt.Sprintf("%d broken", p.fails)
+		if p.warns > 0 {
+			msg += fmt.Sprintf(", %d to look at", p.warns)
+		}
 		p.Blank()
-		fmt.Fprintf(p.w, "  %s\n", p.paint("31", fmt.Sprintf("%d broken, %d to look at", p.fails, p.warns)))
+		fmt.Fprintf(p.w, "  %s\n", p.paint("31", msg))
 	default:
 		p.Blank()
 		fmt.Fprintf(p.w, "  %s\n", p.paint("33", fmt.Sprintf("%d to look at, everything else ok", n)))
