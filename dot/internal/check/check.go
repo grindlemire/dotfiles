@@ -15,9 +15,10 @@ import (
 	"strings"
 
 	"github.com/grindlemire/dotfiles/dot/internal/config"
+	"github.com/grindlemire/dotfiles/dot/internal/ui"
 )
 
-const usage = `usage: dots check [--staged | --range A..B | --all] [--repo public|private]
+const usage = `usage: dots check [--staged | --range A..B | --all] [--repo public|private] [-v]
 
 Checks the staged changes (default), a revision range (CI) or the whole
 working tree of the repo you are in:
@@ -26,7 +27,7 @@ working tree of the repo you are in:
                 dots:allow-secret is skipped
   placement     chezmoi names and templates under home/, allowed places outside
                 it, and no target managed by both repos
-Exits 1 when a check fails.
+-v also says how each template was checked. Exits 1 when a check fails.
 `
 
 // Options says what to check. Repo, Root and Out are required.
@@ -39,6 +40,8 @@ type Options struct {
 	Range  string    // for Mode "range": A..B
 	Files  []string  // for Mode "files": paths relative to Root
 	Out    io.Writer // report
+	// Verbose adds how the template check ran.
+	Verbose bool
 }
 
 // Main runs the command with the arguments after its name and returns the
@@ -50,6 +53,7 @@ func Main(args []string) int {
 	rng := fs.String("range", "", "")
 	all := fs.Bool("all", false, "")
 	repo := fs.String("repo", "", "")
+	verbose := fs.Bool("v", false, "")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			fmt.Print(usage)
@@ -91,7 +95,7 @@ func Main(args []string) int {
 		fmt.Fprintf(os.Stderr, "dots check: %v\n", err)
 		return 2
 	}
-	opts := Options{Config: cfg, Repo: name, Root: root, Mode: "staged", Out: os.Stdout}
+	opts := Options{Config: cfg, Repo: name, Root: root, Mode: "staged", Out: os.Stdout, Verbose: *verbose}
 	switch {
 	case *rng != "":
 		opts.Mode, opts.Range = "range", *rng
@@ -152,13 +156,6 @@ func Files(cfg config.Config, repo, root string, files []string, out io.Writer) 
 	return Run(Options{Config: cfg, Repo: repo, Root: root, Mode: "files", Files: files, Out: out})
 }
 
-// section is one check's outcome for the summary.
-type section struct {
-	name     string
-	problems int
-	skipped  string // why it didn't run
-}
-
 // Run runs the checks and prints the report. It returns whether every check
 // passed; err is for failures to run at all.
 func Run(o Options) (bool, error) {
@@ -173,31 +170,34 @@ func Run(o Options) (bool, error) {
 
 	var cs *changeSet
 	var err error
-	var what string
+	scope := "%d staged %s" // the files checked, for the report
 	switch o.Mode {
 	case "staged":
 		cs, err = diffChanges(root, "")
-		what = "staged changes"
 	case "range":
 		cs, err = diffChanges(root, o.Range)
-		what = "changes in " + o.Range
+		scope = "%d %s in " + strings.ReplaceAll(o.Range, "%", "%%")
 	case "all":
 		var files []string
 		files, err = worktreeFiles(root)
 		if err == nil {
 			cs, err = wholeFiles(root, "all", files)
 		}
-		what = "the whole working tree"
+		scope = "%d %s in the working tree"
 	case "files":
 		cs, err = wholeFiles(root, "files", o.Files)
-		what = strings.Join(o.Files, ", ")
+		scope = "%d new %s"
 	default:
 		return false, fmt.Errorf("unknown mode %q", o.Mode)
 	}
 	if err != nil {
 		return false, err
 	}
-	fmt.Fprintf(w, "dots check: %s repo (%s), %s: %d file(s)\n", o.Repo, root, what, len(cs.files))
+	noun := "files"
+	if len(cs.files) == 1 {
+		noun = "file"
+	}
+	files := fmt.Sprintf(scope, len(cs.files), noun)
 
 	tmp, err := os.MkdirTemp("", "dots-check-")
 	if err != nil {
@@ -205,108 +205,106 @@ func Run(o Options) (bool, error) {
 	}
 	defer os.RemoveAll(tmp)
 
-	var sections []section
+	p := ui.New(w)
+	p.Verbose = o.Verbose
 
 	// leak check
-	leak := section{name: "leak check"}
+	p.Group("Leaks")
 	if o.Repo != "public" {
-		leak.skipped = "private repo"
+		p.Info("not checked in the private repo")
 	} else {
 		list := filepath.Join(o.Config.PrivateDir, "denylist")
 		terms, err := LoadDenylist(list)
 		switch {
 		case errors.Is(err, os.ErrNotExist):
-			leak.skipped = "no denylist at " + list
+			p.Info("skipped: no denylist (the private repo isn't here)")
 		case err != nil && len(terms) == 0:
 			return false, err
 		default:
 			if err != nil {
 				// some lines don't compile: say so, check with the rest, fail
-				fmt.Fprintf(w, "\nleak check: denylist lines that don't compile:\n%s\n", indent(err.Error()))
-				leak.problems++
+				p.Fail("some denylist lines don't compile")
+				for _, l := range strings.Split(err.Error(), "\n") {
+					p.Detail("%s", l)
+				}
 			}
 			hits := leakCheck(terms, cs)
-			if len(hits) > 0 {
-				fmt.Fprintf(w, "\nleak check: %d match(es) against %s:\n", len(hits), list)
-				for _, h := range hits {
-					loc := h.File
-					if h.Line > 0 {
-						loc = fmt.Sprintf("%s:%d", h.File, h.Line)
-					} else {
-						loc += " (path)"
-					}
-					fmt.Fprintf(w, "  %s: /%s/ (denylist line %d): %s\n", loc, h.Term.Pattern, h.Term.Line, truncate(strings.TrimSpace(h.Text), 200))
+			for _, h := range hits {
+				if h.Line > 0 {
+					p.Fail("%s:%d matches /%s/ (denylist line %d): %s", h.File, h.Line, h.Term.Pattern, h.Term.Line, truncate(strings.TrimSpace(h.Text), 200))
+				} else {
+					p.Fail("%s: the path matches /%s/ (denylist line %d)", h.File, h.Term.Pattern, h.Term.Line)
 				}
-				fmt.Fprintf(w, "  Move that content to the private repo, or fix the denylist if it's a false match.\n")
 			}
-			leak.problems += len(hits)
+			switch {
+			case len(hits) > 0:
+				p.Fix("move it to the private repo, or fix the denylist if it's a false match")
+			case err == nil:
+				p.OK("nothing private")
+			}
 		}
 	}
-	sections = append(sections, leak)
 
 	// secret scan
-	sec := section{name: "secret scan"}
+	p.Group("Secrets")
 	var hits []secretHit
-	how := "built-in patterns"
 	if bin, err := exec.LookPath("gitleaks"); err == nil {
-		how = "gitleaks"
 		hits, err = gitleaksScan(bin, tmp, cs)
 		if err != nil {
-			fmt.Fprintf(w, "\nsecret scan: gitleaks failed (%v); using built-in patterns\n", err)
-			how = "built-in patterns (gitleaks failed)"
+			p.Info("gitleaks failed, so the built-in patterns ran instead")
+			p.Detail("%v", err)
 			hits = builtinSecretScan(cs)
 		}
 	} else {
 		hits = builtinSecretScan(cs)
 	}
-	sec.name = "secret scan (" + how + ")"
-	if len(hits) > 0 {
-		fmt.Fprintf(w, "\nsecret scan (%s): %d finding(s):\n", how, len(hits))
-		for _, h := range hits {
-			fmt.Fprintf(w, "  %s:%d: %s: %s\n", h.File, h.Line, h.Rule, h.Match)
-		}
-		fmt.Fprintf(w, "  Secrets live in 1Password, never in git. A false match: add %s to the line.\n", AllowSecretMarker)
+	for _, h := range hits {
+		p.Fail("%s:%d: %s: %s", h.File, h.Line, h.Rule, h.Match)
 	}
-	sec.problems = len(hits)
-	sections = append(sections, sec)
+	if len(hits) > 0 {
+		p.Fix("keep it in 1Password, never in git; a false match: add %s to the line", AllowSecretMarker)
+	} else {
+		p.OK("none found")
+	}
 
 	// placement
+	p.Group("Placement")
 	pl, notes, err := placement(o, cs, tmp)
 	if err != nil {
 		return false, err
 	}
-	if len(pl) > 0 {
-		fmt.Fprintf(w, "\nplacement: %d problem(s):\n", len(pl))
-		for _, p := range pl {
-			fmt.Fprintf(w, "  %s: %s\n", p.File, indentRest(p.Msg))
+	for _, pr := range pl {
+		msg := strings.Split(pr.Msg, "\n")
+		p.Fail("%s: %s", pr.File, msg[0])
+		for _, l := range msg[1:] {
+			p.Detail("%s", l)
 		}
+	}
+	if len(pl) == 0 {
+		p.OK("every file in its place")
 	}
 	for _, n := range notes {
-		fmt.Fprintf(w, "note: %s\n", n)
-	}
-	sections = append(sections, section{name: "placement", problems: len(pl)})
-
-	// summary
-	ok := true
-	var parts []string
-	for _, s := range sections {
-		switch {
-		case s.skipped != "":
-			parts = append(parts, fmt.Sprintf("%s skipped (%s)", s.name, s.skipped))
-		case s.problems > 0:
-			ok = false
-			parts = append(parts, fmt.Sprintf("%s FAILED (%d)", s.name, s.problems))
-		default:
-			parts = append(parts, s.name+" ok")
+		if n.verbose && !o.Verbose {
+			continue
 		}
+		p.Info("%s", n.text)
 	}
-	fmt.Fprintf(w, "\nsummary: %s\n", strings.Join(parts, "; "))
-	return ok, nil
+
+	_, fails := p.Problems()
+	p.Summary(fmt.Sprintf("%s repo, %s: nothing to fix", o.Repo, files))
+	return fails == 0, nil
+}
+
+// note is a line about how the placement check ran; verbose ones print only
+// with -v.
+type note struct {
+	text    string
+	verbose bool
 }
 
 // placement runs the name, place, template and overlap checks.
-func placement(o Options, cs *changeSet, tmp string) ([]placementProblem, []string, error) {
-	var notes []string
+func placement(o Options, cs *changeSet, tmp string) ([]placementProblem, []note, error) {
+	var notes []note
 	allowed := publicAllowed
 	if o.Repo == "private" {
 		extra, err := extraAllowed(resolve(o.Root))
@@ -353,7 +351,7 @@ func placement(o Options, cs *changeSet, tmp string) ([]placementProblem, []stri
 			sort.Strings(rs)
 			how = append(how, fmt.Sprintf("%d only parsed with text/template (%s)", c, strings.Join(rs, "; ")))
 		}
-		notes = append(notes, "templates: "+strings.Join(how, ", "))
+		notes = append(notes, note{"templates: " + strings.Join(how, ", "), true})
 	}
 
 	// overlap with the other repo
@@ -367,14 +365,14 @@ func placement(o Options, cs *changeSet, tmp string) ([]placementProblem, []stri
 	otherDir = resolve(otherDir)
 	if fi, err := os.Stat(filepath.Join(otherDir, SourceRoot)); err != nil || !fi.IsDir() {
 		if _, err := os.Stat(otherDir); err != nil {
-			notes = append(notes, fmt.Sprintf("overlap check skipped: the %s repo isn't cloned at %s", otherName, otherDir))
+			notes = append(notes, note{fmt.Sprintf("not compared with the %s repo: it isn't cloned here", otherName), false})
 		} else {
-			notes = append(notes, fmt.Sprintf("overlap check: the %s repo at %s has no %s/ yet", otherName, otherDir, SourceRoot))
+			notes = append(notes, note{fmt.Sprintf("not compared with the %s repo: it has no %s/ yet", otherName, SourceRoot), false})
 		}
 		return probs, notes, nil
 	}
 	if otherDir == resolve(o.Root) {
-		notes = append(notes, "overlap check skipped: both repos point at "+otherDir)
+		notes = append(notes, note{"not compared with the " + otherName + " repo: both repos are the same folder", false})
 		return probs, notes, nil
 	}
 	thisFiles, err := cs.tree()
@@ -396,12 +394,4 @@ func placement(o Options, cs *changeSet, tmp string) ([]placementProblem, []stri
 	}
 	probs = append(probs, overlapCheck(sourceEntries(thisFiles), sourceEntries(otherFiles), otherName, restrict)...)
 	return probs, notes, nil
-}
-
-func indent(s string) string {
-	return "  " + strings.ReplaceAll(s, "\n", "\n  ")
-}
-
-func indentRest(s string) string {
-	return strings.ReplaceAll(s, "\n", "\n    ")
 }

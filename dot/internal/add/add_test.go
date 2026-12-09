@@ -431,7 +431,7 @@ func TestAddWithRealChezmoi(t *testing.T) {
 	if dest != src {
 		t.Errorf("symlink points at %s, want %s", dest, src)
 	}
-	if !strings.Contains(out.String(), "summary: ") || strings.Contains(out.String(), "FAILED") {
+	if !strings.Contains(out.String(), "nothing to fix") || strings.Contains(out.String(), "✗") {
 		t.Errorf("dots check output:\n%s", out.String())
 	}
 	if got := gsCmds(cmds); len(got) != 4 || got[1] != "gs add home/dot_config/tool/config.toml" {
@@ -570,7 +570,7 @@ func TestAddWithRealChezmoiCheckFails(t *testing.T) {
 	if after := listRepo(); after != before {
 		t.Errorf("repo changed:\nbefore:\n%s\nafter:\n%s\n%s", before, after, out.String())
 	}
-	for _, s := range []string{"/acme/", "leak check FAILED", "removed the repo copy"} {
+	for _, s := range []string{"/acme/", "  Leaks     ✗", "removed the repo copy"} {
 		if !strings.Contains(out.String(), s) {
 			t.Errorf("output lacks %q:\n%s", s, out.String())
 		}

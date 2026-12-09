@@ -125,7 +125,7 @@ func TestStaged(t *testing.T) {
 	if !ok {
 		t.Fatalf("clean change failed:\n%s", out)
 	}
-	wantLines(t, out, "summary: leak check ok; secret scan (built-in patterns) ok; placement ok")
+	wantLines(t, out, "public repo, 1 staged file: nothing to fix")
 
 	// now everything wrong at once
 	write(t, pub, "README.md", "line one\nmentions acme already\nnew: ssh box1.example.com\nline three\n")
@@ -141,21 +141,21 @@ func TestStaged(t *testing.T) {
 	gitT(t, pub, "add", "-A")
 	write(t, pub, "home/dot_config/unstaged", "acme\n") // not staged: not checked
 
-	ok, out = runCheck(t, Options{Config: cfg, Repo: "public", Root: pub})
+	ok, out = runCheck(t, Options{Config: cfg, Repo: "public", Root: pub, Verbose: true})
 	if ok {
 		t.Fatalf("expected failure:\n%s", out)
 	}
 	wantLines(t, out,
-		"README.md:3: /box1\\.example\\.com/ (denylist line 3): new: ssh box1.example.com",
-		"home/dot_config/acme.conf (path): /acme/",
+		"README.md:3 matches /box1\\.example\\.com/ (denylist line 3): new: ssh box1.example.com",
+		"home/dot_config/acme.conf: the path matches /acme/",
 		"home/dot_config/tok:3: GitHub token: ghp_",
 		"random/file.txt: not an allowed place",
 		"home/.zshrc: .zshrc: chezmoi ignores names",
 		"home/dot_gitconfig: ~/.gitconfig is also managed by the private repo (home/dot_gitconfig)",
 		"home/dot_config/bad.tmpl: template doesn't parse",
 		"only parsed with text/template (chezmoi isn't on PATH)",
-		"leak check FAILED (2)",
-		"secret scan (built-in patterns) FAILED (1)",
+		"  Leaks     ✗",
+		"  Secrets   ✗",
 	)
 	dontWant(t, out, "README.md:2", "unstaged", "modify_settings", "home/dot_config/ok", "git/ignore", rnd)
 
@@ -171,7 +171,7 @@ func TestStaged(t *testing.T) {
 		t.Fatalf("expected failure:\n%s", out)
 	}
 	wantLines(t, out,
-		"leak check skipped (private repo)",
+		"not checked in the private repo",
 		"notallowed.txt: not an allowed place",
 		"home/dot_config/zsh/10-aliases.zsh: ~/.config/zsh/10-aliases.zsh is also managed by the public repo",
 	)
@@ -191,7 +191,7 @@ func TestStagedRenameAndLineNumbers(t *testing.T) {
 	if ok {
 		t.Fatalf("expected failure:\n%s", out)
 	}
-	wantLines(t, out, "docs/acme-notes.md (path): /acme/", "docs/acme-notes.md:11: /box1")
+	wantLines(t, out, "docs/acme-notes.md: the path matches /acme/", "docs/acme-notes.md:11 matches /box1")
 }
 
 func TestRange(t *testing.T) {
@@ -209,7 +209,7 @@ func TestRange(t *testing.T) {
 	if ok {
 		t.Fatalf("expected failure:\n%s", out)
 	}
-	wantLines(t, out, "home/dot_config/x.conf:2: /acme/", "home/dot_config/t.tmpl: template doesn't parse")
+	wantLines(t, out, "home/dot_config/x.conf:2 matches /acme/", "home/dot_config/t.tmpl: template doesn't parse")
 	dontWant(t, out, "later")
 
 	ok, out = runCheck(t, Options{Config: cfg, Repo: "public", Root: pub, Mode: "range", Range: "HEAD..HEAD"})
@@ -228,7 +228,7 @@ func TestMissingDenylistAndOtherRepo(t *testing.T) {
 	if !ok {
 		t.Fatalf("should pass:\n%s", out)
 	}
-	wantLines(t, out, "leak check skipped (no denylist at", "overlap check skipped: the private repo isn't cloned")
+	wantLines(t, out, "skipped: no denylist", "not compared with the private repo: it isn't cloned here")
 }
 
 func TestAllAndFilesModes(t *testing.T) {
@@ -239,7 +239,7 @@ func TestAllAndFilesModes(t *testing.T) {
 	if ok {
 		t.Fatalf("README.md mentions a term; --all should fail:\n%s", out)
 	}
-	wantLines(t, out, "README.md:2: /acme/")
+	wantLines(t, out, "README.md:2 matches /acme/")
 	ok, out = runCheck(t, Options{Config: cfg, Repo: "public", Root: pub, Mode: "files", Files: []string{"home/dot_new"}})
 	if !ok {
 		t.Fatalf("files mode failed:\n%s", out)
@@ -261,7 +261,7 @@ profile = {{ $profile | quote }}
 	write(t, pub, "home/dot_config/secretish.tmpl", `{{ onepasswordRead "op://v/i/f" }}`)
 	write(t, pub, "home/.chezmoitemplates/part", `{{ .x }}`)
 	gitT(t, pub, "add", "-A")
-	ok, out := runCheck(t, Options{Config: cfg, Repo: "public", Root: pub})
+	ok, out := runCheck(t, Options{Config: cfg, Repo: "public", Root: pub, Verbose: true})
 	if ok {
 		t.Fatalf("expected failure:\n%s", out)
 	}
@@ -436,7 +436,7 @@ printf '[{"RuleID":"generic-api-key","Description":"Generic API Key","File":"hom
 	if ok {
 		t.Fatalf("expected failure:\n%s", out)
 	}
-	wantLines(t, out, "home/dot_a:2: gitleaks: Generic API Key: REDACTED", "secret scan (gitleaks) FAILED (1)")
+	wantLines(t, out, "home/dot_a:2: gitleaks: Generic API Key: REDACTED", "  Secrets   ✗")
 	dontWant(t, out, "home/dot_a:3")
 	args, _ := os.ReadFile(filepath.Join(bin, "gitleaks-args"))
 	if strings.TrimSpace(string(args)) != "git" {

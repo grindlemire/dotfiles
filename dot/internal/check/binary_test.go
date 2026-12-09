@@ -56,10 +56,10 @@ func TestStagedContentGitCallsBinary(t *testing.T) {
 				t.Fatalf("passed:\n%s", out)
 			}
 			wantLines(t, out,
-				tc.file+":2: /acme/",
+				tc.file+":2 matches /acme/",
 				tc.file+":3: GitHub token: ghp_",
-				"leak check FAILED (1)",
-				"secret scan (built-in patterns) FAILED (1)",
+				"  Leaks     ✗",
+				"  Secrets   ✗",
 			)
 		})
 	}
@@ -78,7 +78,7 @@ func TestRangeContentGitCallsBinary(t *testing.T) {
 	if ok {
 		t.Fatalf("passed:\n%s", out)
 	}
-	wantLines(t, out, "docs/data.dat:2: /acme/", "docs/blob.bin:2: /acme/", "docs/data.dat:3: GitHub token")
+	wantLines(t, out, "docs/data.dat:2 matches /acme/", "docs/blob.bin:2 matches /acme/", "docs/data.dat:3: GitHub token")
 }
 
 func TestWholeFileModesCheckBinaryContent(t *testing.T) {
@@ -89,7 +89,7 @@ func TestWholeFileModesCheckBinaryContent(t *testing.T) {
 	if ok {
 		t.Fatalf("passed:\n%s", out)
 	}
-	wantLines(t, out, "home/dot_blob:2: /acme/")
+	wantLines(t, out, "home/dot_blob:2 matches /acme/")
 }
 
 // TestReadBinary covers the fallback for a file git still reports as binary:

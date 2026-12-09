@@ -233,7 +233,7 @@ is skipped, not created.
 | `dots upgrade` | |
 | `dots add <path>` | `--public`, `--private` (skip the question), `--dry-run` |
 | `dots adopt <path>...` | `--dry-run` (take over a skipped git or ssh config, keeping its contents; see Safe apply) |
-| `dots check` | `--staged` (default in hooks), `--range A..B` (CI), `--all` (whole tree), `--repo public\|private` |
+| `dots check` | `--staged` (default in hooks), `--range A..B` (CI), `--all` (whole tree), `--repo public\|private`, `-v` (how each template was checked) |
 | `dots status`, `dots unmanaged` | |
 | `dots doctor` | `-v` (print every check, not just the problems) |
 | `dots behind` | `--quiet` (prints only when a repo is behind; never touches the network) |
@@ -411,7 +411,8 @@ differences are handled at run time.
   (or a revision range in CI) against `<private_dir>/denylist` (one extended
   regex per line, case-insensitive, `#` comments). Missing denylist: skipped
   with a note. Each hit prints file, line, the matching term and the line
-  (cut at 200 characters).
+  (cut at 200 characters). The report has one group per check (Leaks,
+  Secrets, Placement), a fix under each group's hits, and one summary line.
 - Secret scan: gitleaks when installed, otherwise built-in patterns (private
   key blocks, AWS, GitHub, Slack, Anthropic, OpenAI and Stripe keys, JWTs,
   high-entropy `password = "..."`-style assignments). Both repos. A line
@@ -439,8 +440,8 @@ differences are handled at run time.
     --promptBool gui=false --promptString profile=full --promptString
     signing_key=`. Without chezmoi, and for `.chezmoitemplates/` partials and
     templates that call password-manager, network or command functions
-    (`onepassword*`, `output`, `gitHub*`, ...), they are only parsed. The
-    report says which.
+    (`onepassword*`, `output`, `gitHub*`, ...), they are only parsed. With
+    `-v` the report says which.
   - Overlap: files, symlinks and `create_`/`modify_`/`remove_` targets of
     both `home/` trees (this repo as checked, the other repo's working tree).
     Reported: the same target in both (except `modify_` in both, which
