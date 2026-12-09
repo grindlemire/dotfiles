@@ -70,9 +70,9 @@ kept their names when the program became `dots`; only `DOTS_CONFIG` and
 
 `DOTS_SKIP_TOOLS=1` (for tests) makes `run_onchange_after_10-packages` skip
 package installs and `run_onchange_after_20-mise` skip `mise install`; each
-prints one line and leaves no pending marker. `dots update` skips its `mise
-install` too. The scripts render the variable's value, so a later run without
-it installs. mise itself is still installed by `dots init`.
+prints one line and leaves no pending marker. The scripts render the
+variable's value, so a later run without it installs. mise itself is still
+installed by `dots init`.
 
 Public templates never branch on hostnames. Private templates may.
 
@@ -239,7 +239,9 @@ is skipped, not created.
 fast-forward it when it is clean and on its default branch. A clone with
 local edits, on another branch, or with commits of its own is reported and
 left as it is. Under `--dry-run` neither fetches; they say what they would
-fast-forward as of the last fetch.
+fast-forward as of the last fetch. `dots update` then runs the safe apply;
+new tools and packages come from the setup scripts it runs (`20-mise` names
+the missing tools and asks), not from a `mise install` of its own.
 
 `dots init --dry-run` writes nothing outside temporary folders, which it
 removes: chezmoi init runs on copies of the chezmoi config and state there.

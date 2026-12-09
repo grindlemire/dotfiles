@@ -39,8 +39,8 @@ func Env(cfg config.Config, yes bool) []string {
 }
 
 // SkipTools reports whether DOTS_SKIP_TOOLS=1 is set: chezmoi's scripts then
-// skip package and mise installs, and dots update skips mise install. Tests
-// use it to keep a full setup from installing every tool.
+// skip package and mise installs. Tests use it to keep a full setup from
+// installing every tool.
 func SkipTools() bool {
 	return os.Getenv("DOTS_SKIP_TOOLS") == "1"
 }

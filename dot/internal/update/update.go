@@ -1,5 +1,6 @@
 // Package update implements `dots update`: fetch both repos, fast-forward
-// them when that's safe, apply, and install new tools. See ../../CONTRACT.md.
+// them when that's safe, and apply. The setup scripts the apply runs install
+// what is new (tools, packages). See ../../CONTRACT.md.
 package update
 
 import (
@@ -41,7 +42,7 @@ func Main(args []string) int {
 	return 0
 }
 
-// Run updates the repos, applies them and (full profile) runs mise install.
+// Run updates the repos and applies them.
 func Run(cfg config.Config, dryRun bool, out io.Writer) error {
 	failed := false
 	for _, repo := range cfg.Repos() {
@@ -65,19 +66,6 @@ func Run(cfg config.Config, dryRun bool, out io.Writer) error {
 	if err := apply.Run(cfg, apply.Options{DryRun: dryRun, Out: out}); err != nil {
 		fmt.Fprintln(out, err)
 		failed = true
-	}
-	if cfg.Profile == "full" {
-		if apply.SkipTools() {
-			fmt.Fprintln(out, "mise: DOTS_SKIP_TOOLS=1, skipping mise install")
-		} else if !run.Has("mise") {
-			fmt.Fprintln(out, "mise isn't installed; skipping mise install (dots init installs it)")
-		} else {
-			r := run.Runner{DryRun: dryRun, Out: out}
-			if err := r.Run("mise", "install"); err != nil {
-				fmt.Fprintln(out, "mise install:", err)
-				failed = true
-			}
-		}
 	}
 	if failed {
 		return fmt.Errorf("finished with errors (see above)")
