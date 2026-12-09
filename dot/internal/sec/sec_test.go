@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -367,7 +368,7 @@ func TestUnlockNothingWorks(t *testing.T) {
 	e := newEnv(t)
 	e.relayAddr(closedAddr(t))
 	_, _, err := e.resolver(false).Read(context.Background(), []string{"op://v/i/A"})
-	if err == nil || !strings.Contains(err.Error(), "needs a terminal") || !strings.Contains(err.Error(), "relay unreachable") {
+	if err == nil || !strings.Contains(err.Error(), "no terminal to ask") || !strings.Contains(err.Error(), "relay doesn't answer") {
 		t.Fatalf("err = %v", err)
 	}
 
@@ -381,7 +382,7 @@ func TestUnlockNothingWorks(t *testing.T) {
 	r.Op = &Op{Bin: filepath.Join(e.dir, "no-such-op")}
 	r.RelayAddr = ""
 	_, _, err = r.Read(context.Background(), []string{"op://v/i/A"})
-	if err == nil || !strings.Contains(err.Error(), "op is not installed") {
+	if err == nil || !strings.Contains(err.Error(), "CLI isn't installed") {
 		t.Fatalf("err = %v", err)
 	}
 }
@@ -538,8 +539,11 @@ func TestStatusUnlocksNothing(t *testing.T) {
 		t.Fatalf("exit %d: %s", code, e.stderr.String())
 	}
 	out := e.stdout.String()
-	if !strings.Contains(out, "app integration is on") || !strings.Contains(out, "next read would use: local op") {
-		t.Errorf("status output:\n%s", out)
+	want := "  Secrets come from: 1Password on this machine (Touch ID on first use)\n\n" +
+		"  1Password ✓ CLI integration on\n" +
+		"  Relay     ✓ your laptop answers\n"
+	if out != want {
+		t.Errorf("status output:\n%s\nwant:\n%s", out, want)
 	}
 	if hits.Load() != 0 {
 		t.Error("status sent a read to the relay")
@@ -548,6 +552,45 @@ func TestStatusUnlocksNothing(t *testing.T) {
 		if strings.HasPrefix(c, "inject") || strings.HasPrefix(c, "signin") || strings.HasPrefix(c, "read") {
 			t.Errorf("status ran op %s", c)
 		}
+	}
+}
+
+// TestPrintStatus: the first line says where the next read's secrets come
+// from; the relay a Mac with working 1Password doesn't need is a note, not a
+// problem.
+func TestPrintStatus(t *testing.T) {
+	down := fmt.Errorf("%w: connection refused", ErrRelayUnreachable)
+	for _, tc := range []struct {
+		name string
+		u    Unlocks
+		goos string
+		want string
+	}{
+		{"laptop, relay off", Unlocks{OpInstalled: true, App: true, RelayAddr: "x:1", RelayErr: down}, "darwin",
+			"  Secrets come from: 1Password on this machine (Touch ID on first use)\n\n" +
+				"  1Password ✓ CLI integration on\n" +
+				"  Relay     · not running (only your other machines need it)\n" +
+				"              start it: dots relay install\n"},
+		{"remote box through the relay", Unlocks{OpInstalled: true, RelayAddr: "x:1"}, "linux",
+			"  Secrets come from: your laptop, through the relay (approve each read there)\n\n" +
+				"  1Password · not signed in on this machine\n" +
+				"  Relay     ✓ your laptop answers\n" +
+				"  Password  · needs a terminal to ask for it\n"},
+		{"nothing works", Unlocks{RelayAddr: "x:1", RelayErr: down}, "linux",
+			"  Secrets come from: nowhere right now\n\n" +
+				"  1Password ✗ the 1Password CLI isn't installed\n" +
+				"              fix: dots apply\n" +
+				"  Relay     ! your laptop's relay doesn't answer\n" +
+				"              on the laptop: dots relay install\n" +
+				"\n  1 broken, 1 to look at\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var b bytes.Buffer
+			printStatus(&b, tc.u, tc.goos)
+			if b.String() != tc.want {
+				t.Errorf("got:\n%s\nwant:\n%s", b.String(), tc.want)
+			}
+		})
 	}
 }
 

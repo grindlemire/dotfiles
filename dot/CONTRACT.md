@@ -363,8 +363,10 @@ differences are handled at run time.
     exists, it says it isn't needed and exits 0.
   - `dots sec read [--reveal] [-n] <ref>`: prints one value (`-n`: no final
     newline); refuses a terminal without `--reveal`.
-  - `dots sec status`: which unlock method works now, without unlocking
-    anything (no secret read, no Touch ID, no password); exit 1 when none.
+  - `dots sec status`: where the next read's secrets would come from, then
+    each unlock method (1Password here, the relay, the password), without
+    unlocking anything (no secret read, no Touch ID, no password); exit 1
+    when none works.
 
 ## Relay (`dots relay`)
 

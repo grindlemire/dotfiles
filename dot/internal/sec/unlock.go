@@ -126,9 +126,9 @@ func (r *Resolver) Read(ctx context.Context, refs []string) (map[string]string, 
 			v, err := r.Op.Inject(ctx, refs)
 			return v, MethodLocal, err
 		}
-		why = append(why, "op is not signed in and the 1Password app integration is off")
+		why = append(why, "the 1Password CLI isn't signed in and the app's CLI integration is off")
 	} else {
-		why = append(why, "op is not installed")
+		why = append(why, "the 1Password CLI isn't installed")
 	}
 
 	// 2. The relay on the laptop.
@@ -138,24 +138,24 @@ func (r *Resolver) Read(ctx context.Context, refs []string) (map[string]string, 
 		case err == nil:
 			return v, MethodRelay, nil
 		case errors.Is(err, ErrRelayUnreachable), errors.Is(err, ErrRelayForbidden):
-			why = append(why, err.Error())
+			why = append(why, relayWhy(err))
 			if haveOp {
-				r.note("%v; trying op signin", err)
+				r.note("%s; asking for the 1Password password instead", relayWhy(err))
 			}
 		default:
 			return nil, MethodRelay, err
 		}
 	} else {
-		why = append(why, "no relay configured ([relay] addr in dot.toml)")
+		why = append(why, "no relay is set up")
 	}
 
 	// 3. op signin with the password, typed here.
 	if !haveOp {
-		return nil, "", fmt.Errorf("no way to unlock 1Password: %s", strings.Join(why, "; "))
+		return nil, "", cantUnlock(why)
 	}
 	if !r.StdinIsTerminal {
-		why = append(why, "op signin needs a terminal to ask for the password")
-		return nil, "", fmt.Errorf("no way to unlock 1Password: %s", strings.Join(why, "; "))
+		why = append(why, "no terminal to ask for the password")
+		return nil, "", cantUnlock(why)
 	}
 	acct, err := r.pickAccount(ctx)
 	if err != nil {
@@ -166,10 +166,23 @@ func (r *Resolver) Read(ctx context.Context, refs []string) (map[string]string, 
 		return nil, MethodSignin, err
 	}
 	if err := r.saveSession(acct, tok); err != nil {
-		r.note("could not cache the op session in %s: %v", r.RuntimeDir, err)
+		r.note("couldn't keep the sign-in for next time: %v", err)
 	}
 	v, err := r.Op.WithSession(acct, tok).Inject(ctx, refs)
 	return v, MethodSignin, err
+}
+
+// cantUnlock is the error when no unlock method works.
+func cantUnlock(why []string) error {
+	return fmt.Errorf("can't unlock 1Password: %s\n  see what works: dots sec status", strings.Join(why, "; "))
+}
+
+// relayWhy says in plain words why the relay didn't help.
+func relayWhy(err error) string {
+	if errors.Is(err, ErrRelayForbidden) {
+		return "your laptop's relay refused this machine"
+	}
+	return "your laptop's relay doesn't answer"
 }
 
 // pickAccount chooses the account to sign in to: the one matching
@@ -180,7 +193,7 @@ func (r *Resolver) pickAccount(ctx context.Context) (string, error) {
 		return "", err
 	}
 	if len(accts) == 0 {
-		return "", errors.New("op knows no 1Password account on this machine; run `op account add` once, then retry")
+		return "", errors.New("no 1Password account is added on this machine\n  fix: op account add")
 	}
 	if want := os.Getenv("OP_ACCOUNT"); want != "" {
 		for _, a := range accts {
@@ -189,67 +202,63 @@ func (r *Resolver) pickAccount(ctx context.Context) (string, error) {
 				return a.UserUUID, nil
 			}
 		}
-		return "", fmt.Errorf("OP_ACCOUNT=%s matches no account in `op account list`", want)
+		return "", fmt.Errorf("OP_ACCOUNT=%s matches no 1Password account on this machine\n  see them: op account list", want)
 	}
 	return accts[0].UserUUID, nil
 }
 
-// StatusLine is one line of `dots sec status`.
-type StatusLine struct {
-	Method    Method
-	Available bool
-	Detail    string
+// Unlocks is what `dots sec status` reports: which unlock methods work now.
+type Unlocks struct {
+	OpInstalled bool
+	SignedIn    bool   // op is signed in
+	Session     bool   // a cached session token op still accepts
+	App         bool   // the 1Password app's CLI integration is on (Touch ID)
+	RelayAddr   string // "" when no relay is configured
+	RelayErr    error  // why the relay doesn't answer; nil when it does
+	Terminal    bool   // a terminal to type the password on
+	Accounts    int    // accounts op knows, for op signin
+	AccountsErr error
 }
 
-// Status reports which unlock methods are usable now, in order, without
-// unlocking anything (no Touch ID, no password, no secret read).
-func (r *Resolver) Status(ctx context.Context) []StatusLine {
-	var out []StatusLine
-	haveOp := r.Op != nil && r.Op.Available()
-	// Same order as Read.
-	if !haveOp {
-		out = append(out, StatusLine{MethodLocal, false, "op is not installed"})
-	} else {
-		if r.Op.Whoami(ctx) {
-			out = append(out, StatusLine{MethodLocal, true, "op is signed in"})
-		} else {
-			out = append(out, StatusLine{MethodLocal, false, "op is not signed in"})
-		}
-		if r.cachedSession(ctx) != nil {
-			out = append(out, StatusLine{MethodSession, true, "cached session token is still accepted"})
-		} else {
-			out = append(out, StatusLine{MethodSession, false, "no valid cached session"})
-		}
-		if r.AppIntegration != nil && r.AppIntegration() {
-			out = append(out, StatusLine{MethodLocal, true, "1Password app integration is on (Touch ID on first read)"})
-		} else {
-			out = append(out, StatusLine{MethodLocal, false, "1Password app integration not detected"})
-		}
-	}
-	if r.RelayAddr == "" {
-		out = append(out, StatusLine{MethodRelay, false, "no [relay] addr in dot.toml"})
-	} else if err := r.relay().Health(ctx); err != nil {
-		out = append(out, StatusLine{MethodRelay, false, fmt.Sprintf("%s: %v", r.RelayAddr, err)})
-	} else {
-		out = append(out, StatusLine{MethodRelay, true, r.RelayAddr + " answers (reads still need its approval)"})
-	}
+// Next is the method the next read would use, the same order as Read; ""
+// when none works.
+func (u Unlocks) Next() Method {
 	switch {
-	case !haveOp:
-		out = append(out, StatusLine{MethodSignin, false, "op is not installed"})
-	case !r.StdinIsTerminal:
-		out = append(out, StatusLine{MethodSignin, false, "needs a terminal"})
-	default:
-		accts, err := r.Op.Accounts(ctx)
-		switch {
-		case err != nil:
-			out = append(out, StatusLine{MethodSignin, false, err.Error()})
-		case len(accts) == 0:
-			out = append(out, StatusLine{MethodSignin, false, "no account added (`op account add`)"})
-		default:
-			out = append(out, StatusLine{MethodSignin, true, "asks for the password"})
+	case u.OpInstalled && u.SignedIn:
+		return MethodLocal
+	case u.OpInstalled && u.Session:
+		return MethodSession
+	case u.OpInstalled && u.App:
+		return MethodLocal
+	case u.RelayAddr != "" && u.RelayErr == nil:
+		return MethodRelay
+	case u.OpInstalled && u.Terminal && u.AccountsErr == nil && u.Accounts > 0:
+		return MethodSignin
+	}
+	return ""
+}
+
+// Status reports which unlock methods are usable now without unlocking
+// anything (no Touch ID, no password, no secret read).
+func (r *Resolver) Status(ctx context.Context) Unlocks {
+	u := Unlocks{
+		OpInstalled: r.Op != nil && r.Op.Available(),
+		RelayAddr:   r.RelayAddr,
+		Terminal:    r.StdinIsTerminal,
+	}
+	if u.OpInstalled {
+		u.SignedIn = r.Op.Whoami(ctx)
+		u.Session = r.cachedSession(ctx) != nil
+		u.App = r.AppIntegration != nil && r.AppIntegration()
+		if u.Terminal {
+			accts, err := r.Op.Accounts(ctx)
+			u.Accounts, u.AccountsErr = len(accts), err
 		}
 	}
-	return out
+	if r.RelayAddr != "" {
+		u.RelayErr = r.relay().Health(ctx)
+	}
+	return u
 }
 
 // AppIntegrationOn guesses, without prompting, whether the 1Password desktop

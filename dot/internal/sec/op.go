@@ -92,11 +92,11 @@ func (o *Op) Signin(ctx context.Context, account string, stdin io.Reader, stderr
 	cmd.Stdout = &out
 	cmd.Stderr = stderr
 	if err := cmd.Run(); err != nil {
-		return "", fmt.Errorf("op signin: %v", err)
+		return "", errors.New("1Password sign-in didn't work")
 	}
 	tok := strings.TrimSpace(out.String())
 	if tok == "" || strings.ContainsAny(tok, " \n") {
-		return "", errors.New("op signin: no session token on its output")
+		return "", errors.New("1Password sign-in gave no session")
 	}
 	return tok, nil
 }
@@ -128,7 +128,7 @@ func (o *Op) Inject(ctx context.Context, refs []string) (map[string]string, erro
 	cmd.Stdout = &out
 	cmd.Stderr = &errb
 	if err := cmd.Run(); err != nil {
-		return nil, fmt.Errorf("op inject could not read %s: %v: %s%s", strings.Join(refs, ", "), err, firstLine(errb.String()), missingHint(errb.String(), refs))
+		return nil, fmt.Errorf("1Password couldn't read %s: %s%s", strings.Join(refs, ", "), opMessage(errb.String(), err), missingHint(errb.String(), refs))
 	}
 	vals, err := parseInjected(out.String(), nonce, refs)
 	out.Reset()
@@ -142,12 +142,12 @@ func parseInjected(s, nonce string, refs []string) (map[string]string, error) {
 		end := fmt.Sprintf("\n%s:%d:end\n", nonce, i)
 		b := strings.Index(s, begin)
 		if b < 0 {
-			return nil, fmt.Errorf("op inject: no value for %s in its output", r)
+			return nil, fmt.Errorf("1Password returned no value for %s", r)
 		}
 		rest := s[b+len(begin):]
 		e := strings.Index(rest, end)
 		if e < 0 {
-			return nil, fmt.Errorf("op inject: no value for %s in its output", r)
+			return nil, fmt.Errorf("1Password returned no value for %s", r)
 		}
 		vals[r] = rest[:e]
 	}
@@ -198,8 +198,20 @@ func missingHint(stderr string, refs []string) string {
 	if len(adds) == 0 {
 		return ""
 	}
-	return "\nif it isn't in 1Password yet, add " + strings.Join(adds, "; ") + " (dots sec reads it from then on)"
+	return "\n  if it isn't in 1Password yet, add " + strings.Join(adds, "; ") + " (dots sec reads it from then on)"
 }
+
+// opMessage is op's own error line without its "[ERROR] <time>" prefix, or
+// err when op printed nothing.
+func opMessage(stderr string, err error) string {
+	l := firstLine(stderr)
+	if l == "" {
+		return err.Error()
+	}
+	return opPrefix.ReplaceAllString(l, "")
+}
+
+var opPrefix = regexp.MustCompile(`^\[ERROR\] (\d{4}/\d\d/\d\d \d\d:\d\d:\d\d )?`)
 
 func firstLine(s string) string {
 	s = strings.TrimSpace(s)

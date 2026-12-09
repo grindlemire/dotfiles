@@ -20,6 +20,7 @@ import (
 
 	"github.com/grindlemire/dotfiles/dot/internal/config"
 	"github.com/grindlemire/dotfiles/dot/internal/run"
+	"github.com/grindlemire/dotfiles/dot/internal/ui"
 )
 
 const usage = `usage: dots sec <command>
@@ -28,7 +29,7 @@ const usage = `usage: dots sec <command>
   env <profile>                    print export lines, for eval "$(dots sec env <profile>)"
   ssh-add [<profile>]              load the profile's [ssh] keys into $SSH_AUTH_SOCK (default profile: ssh)
   read [--reveal] [-n] <ref>       print one value (refuses a terminal without --reveal)
-  status                           which unlock method works now, without unlocking
+  status                           where secrets come from right now, without unlocking
 
 Profiles are <private_dir>/profiles/<name>.toml. Unlock order: local op
 (signed in or the 1Password app with Touch ID), the relay on the laptop
@@ -406,7 +407,7 @@ func (a *app) cmdSSHAdd(args []string) int {
 		return a.errorf("SSH_AUTH_SOCK is not set; start the session agent first")
 	}
 	if _, err := os.Stat(sock); err != nil {
-		return a.errorf("SSH_AUTH_SOCK=%s: %v", sock, err)
+		return a.errorf("no ssh agent answers at $SSH_AUTH_SOCK; start the session agent first")
 	}
 	p, err := a.loadProfile(name)
 	if err != nil {
@@ -434,7 +435,7 @@ func (a *app) cmdSSHAdd(args []string) int {
 		cmd.Stdout = a.stdout
 		cmd.Stderr = a.stderr
 		if err := cmd.Run(); err != nil {
-			fmt.Fprintf(a.stderr, "dots sec: ssh-add failed for %s: %v\n", ref, err)
+			fmt.Fprintf(a.stderr, "dots sec: couldn't load %s into the ssh agent\n", ref)
 			failed++
 		}
 	}
@@ -452,24 +453,89 @@ func (a *app) cmdStatus(args []string) int {
 	if err != nil {
 		return a.errorf("%v", err)
 	}
-	lines := r.Status(context.Background())
-	use := ""
-	for _, l := range lines {
-		mark := "no "
-		if l.Available {
-			mark = "yes"
-			if use == "" {
-				use = string(l.Method)
-			}
-		}
-		fmt.Fprintf(a.stdout, "%s  %-22s %s\n", mark, l.Method, l.Detail)
-	}
-	if use == "" {
-		fmt.Fprintln(a.stdout, "\nno unlock method is available right now")
+	u := r.Status(context.Background())
+	printStatus(a.stdout, u, a.goos)
+	if u.Next() == "" {
 		return 1
 	}
-	fmt.Fprintf(a.stdout, "\nnext read would use: %s\n", use)
 	return 0
+}
+
+// printStatus writes where the next read's secrets would come from, then
+// each unlock method: 1Password on this machine, the relay, the password.
+func printStatus(w io.Writer, u Unlocks, goos string) {
+	local := u.OpInstalled && (u.SignedIn || u.Session || u.App)
+	switch u.Next() {
+	case MethodLocal:
+		if u.SignedIn {
+			fmt.Fprintf(w, "  Secrets come from: 1Password on this machine (signed in)\n\n")
+		} else {
+			fmt.Fprintf(w, "  Secrets come from: 1Password on this machine (Touch ID on first use)\n\n")
+		}
+	case MethodSession:
+		fmt.Fprintf(w, "  Secrets come from: 1Password on this machine (signed in earlier)\n\n")
+	case MethodRelay:
+		fmt.Fprintf(w, "  Secrets come from: your laptop, through the relay (approve each read there)\n\n")
+	case MethodSignin:
+		fmt.Fprintf(w, "  Secrets come from: 1Password, once you type its password here\n\n")
+	default:
+		fmt.Fprintf(w, "  Secrets come from: nowhere right now\n\n")
+	}
+
+	p := ui.New(w)
+	p.Group("1Password")
+	switch {
+	case !u.OpInstalled:
+		p.Fail("the 1Password CLI isn't installed")
+		p.Fix("dots apply")
+	case u.SignedIn:
+		p.OK("CLI signed in")
+	case u.Session:
+		p.OK("CLI signed in earlier, and that sign-in still works")
+	case u.App:
+		p.OK("CLI integration on")
+	case goos == "darwin":
+		p.Warn("CLI integration is off")
+		p.Detail("turn it on: 1Password > Settings > Developer > Integrate with 1Password CLI")
+	default:
+		p.Info("not signed in on this machine")
+	}
+
+	p.Group("Relay")
+	switch {
+	case u.RelayAddr == "":
+		p.Info("not set up")
+	case u.RelayErr == nil:
+		p.OK("your laptop answers")
+	case local && goos == "darwin":
+		p.Info("not running (only your other machines need it)")
+		p.Detail("start it: dots relay install")
+	case !errors.Is(u.RelayErr, ErrRelayUnreachable):
+		p.Warn("your laptop's relay answered with an error")
+		p.Detail("on the laptop: dots relay status")
+	case local:
+		p.Info("your laptop's relay doesn't answer (not needed here)")
+	default:
+		p.Warn("your laptop's relay doesn't answer")
+		p.Detail("on the laptop: dots relay install")
+	}
+
+	if !local && u.OpInstalled {
+		p.Group("Password")
+		switch {
+		case !u.Terminal:
+			p.Info("needs a terminal to ask for it")
+		case u.AccountsErr != nil:
+			p.Fail("couldn't list the 1Password accounts on this machine")
+			p.Detail("%v", u.AccountsErr)
+		case u.Accounts == 0:
+			p.Warn("no 1Password account added on this machine")
+			p.Fix("op account add")
+		default:
+			p.OK("asks for your 1Password password here")
+		}
+	}
+	p.Summary("")
 }
 
 // IsTerminal reports whether f is a terminal.
