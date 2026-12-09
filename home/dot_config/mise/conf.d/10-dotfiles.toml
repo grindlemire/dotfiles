@@ -84,6 +84,8 @@ bun = "1"
 "npm:@posthog/cli" = "latest"
 "npm:@tigrisdata/cli" = "latest"
 "npm:upstash" = "latest"
+# the Cloudflare CLI
+"npm:cf" = "latest"
 
 # AI coding CLIs
 "aqua:openai/codex" = "latest"
