@@ -203,6 +203,13 @@ Finishing (or the user answering no) leaves the marker alone: removing it
 would change the rendered script once more, and the next apply would run it
 again for nothing.
 
+Scripts print in the dots layout (`dot/internal/ui`) through
+`home/.chezmoitemplates/ui.sh`, included with `{{ template "ui.sh" . }}`. The
+private repo keeps an identical copy at the same path, since a chezmoi source
+can't include the other's templates. Installers (brew, pacman, apt, mise, gh and the like)
+run with their output captured; it shows only when one fails, above the
+`fix:` line. A script with nothing to do prints one line.
+
 ## Include points (public owns, private fills)
 
 | Area | Public target | Private target |
