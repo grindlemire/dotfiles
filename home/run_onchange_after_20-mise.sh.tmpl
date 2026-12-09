@@ -13,8 +13,11 @@
 # the next run without it install: {{ env "DOTS_SKIP_TOOLS" | quote }}
 set -euo pipefail
 
+{{ template "ui.sh" . }}
+ui_group Tools
+
 if [ "${DOTS_SKIP_TOOLS:-}" = 1 ]; then
-  echo "mise: DOTS_SKIP_TOOLS=1, skipping mise install"
+  ui_skip "not installing dev tools (DOTS_SKIP_TOOLS=1)"
   exit 0
 fi
 
@@ -26,17 +29,19 @@ pending={{ $pending | squote }}
 later="cd ~ && mise install"
 mark_pending() { mkdir -p "$(dirname "$pending")" && touch "$pending"; }
 
+# ask <question> <what isn't installed without a yes>
 ask() {
-  [ "${DOT_YES:-}" = 1 ] && return 0
-  if [ ! -t 0 ]; then
+  local rc=0
+  ui_ask "$1" || rc=$?
+  case $rc in
+  0) return 0 ;;
+  2)
     mark_pending
-    echo "mise: not installing without a terminal to ask on; the next dots apply asks again (DOT_YES=1 allows it, or run: $later)"
-    return 1
-  fi
-  local reply
-  read -r -p "$1 [Y/n] " reply
-  [[ -z $reply || $reply == [yY]* ]] && return 0
-  echo "mise: skipped; to install them later, run: $later"
+    ui_warn "not installed (no terminal to ask on): $2"
+    ui_fix "dots apply"
+    ;;
+  *) ui_skip "skipped; to install them later: $later" ;;
+  esac
   return 1
 }
 
@@ -45,25 +50,34 @@ if ! command -v mise >/dev/null 2>&1; then
 fi
 if ! command -v mise >/dev/null 2>&1; then
   mark_pending
-  echo "mise: not installed, so the dev tools aren't either; install mise (dots init does), then run dots apply again"
+  ui_warn "mise isn't installed, so the dev tools aren't either"
+  ui_fix "dots init"
   exit 0
 fi
 
 # From $HOME, so a project's mise.toml in the current folder doesn't join in.
 cd "$HOME"
 if listed=$(mise ls --missing --no-header 2>/dev/null); then
-  missing=$(awk '{print $1}' <<<"$listed" | sort -u | paste -sd ' ' -)
-  if [ -z "$missing" ]; then
-    echo "mise: every tool is installed"
+  missing=()
+  while read -r tool; do missing+=("$tool"); done < <(awk 'NF { print $1 }' <<<"$listed" | sort -u)
+  if [ ${#missing[@]} -eq 0 ]; then
+    ui_ok "all installed"
     exit 0
   fi
-  ask "mise install the missing tools ($missing)?" || exit 0
+  what=$(ui_list 6 "${missing[@]}")
+  ask "install $(ui_count ${#missing[@]} "missing tool"): $(ui_join "${missing[@]}")" "$what" || exit 0
 else
-  ask "mise install (couldn't list which tools are missing; it installs only those)?" || exit 0
+  what="the missing tools"
+  ask "install the missing tools (couldn't list which)" "$what" || exit 0
 fi
-if ! mise install --yes; then
+# Quiet: mise's progress shows only when the install fails.
+if ui_quiet mise install --yes; then
+  ui_ok "installed $what"
+else
   mark_pending
-  echo "mise: install failed (see above); the next dots apply tries again"
+  ui_fail "couldn't install $what"
+  ui_output
+  ui_fix "$later"
   exit 1
 fi
 {{ end -}}

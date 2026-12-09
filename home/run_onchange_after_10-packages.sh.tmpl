@@ -10,8 +10,11 @@
 # the next run without it install: {{ env "DOTS_SKIP_TOOLS" | quote }}
 set -euo pipefail
 
+{{ template "ui.sh" . }}
+ui_group Packages
+
 if [ "${DOTS_SKIP_TOOLS:-}" = 1 ]; then
-  echo "packages: DOTS_SKIP_TOOLS=1, skipping package installs"
+  ui_skip "not installing system packages (DOTS_SKIP_TOOLS=1)"
   exit 0
 fi
 
@@ -31,24 +34,48 @@ on_exit() {
 }
 trap on_exit EXIT
 
+# ask <question> <what isn't installed without a yes>
 ask() {
-  [ "${DOT_YES:-}" = 1 ] && return 0
-  if [ ! -t 0 ]; then
+  local rc=0
+  ui_ask "$1" || rc=$?
+  case $rc in
+  0) return 0 ;;
+  2)
     deferred=1
-    echo "packages: not installing without a terminal to ask on; the next dots apply asks again (DOT_YES=1 allows it)"
+    ui_warn "not installed (no terminal to ask on): $2"
+    ui_fix "dots apply"
+    ;;
+  *) ui_skip "skipped $2" ;;
+  esac
+  return 1
+}
+
+# try_install <what> <fix> <command...>: runs an install quietly; on failure,
+# prints its output and the command that retries it.
+try_install() {
+  local what=$1 fix=$2
+  shift 2
+  if ui_quiet "$@"; then
+    ui_ok "installed $what"
+  else
+    ui_fail "couldn't install $what"
+    ui_output
+    ui_fix "$fix"
     return 1
   fi
-  local reply
-  read -r -p "$1 [Y/n] " reply
-  [[ -z $reply || $reply == [yY]* ]]
 }
 
 {{ if eq .chezmoi.os "darwin" -}}
 if ! command -v brew >/dev/null 2>&1; then
   deferred=1
-  echo "packages: Homebrew isn't installed; skipping until it is (see https://brew.sh)"
+  ui_warn "Homebrew isn't installed, so nothing was installed"
+  ui_detail "install it from https://brew.sh, then run: dots apply"
   exit 0
 fi
+# dots asked already: Homebrew mustn't ask again (newer versions ask by
+# default, and HOMEBREW_ASK makes older ones ask).
+unset HOMEBREW_ASK
+export HOMEBREW_NO_ASK=1
 
 taps=({{ range .packages.brew.taps }}{{ . | squote }} {{ end }})
 formulae=({{ range .packages.brew.formulae }}{{ . | squote }} {{ end }})
@@ -63,17 +90,50 @@ for t in ${taps[@]+"${taps[@]}"}; do [[ $have_taps == *" $t "* ]] || missing_tap
 for f in ${formulae[@]+"${formulae[@]}"}; do [[ $have_formulae == *" ${f##*/} "* ]] || missing_formulae+=("$f"); done
 for c in ${casks[@]+"${casks[@]}"}; do [[ $have_casks == *" ${c##*/} "* ]] || missing_casks+=("$c"); done
 
-if [ ${#missing_taps[@]} -gt 0 ] && ask "brew tap: ${missing_taps[*]}?"; then
-  for t in "${missing_taps[@]}"; do brew tap "$t"; done
+if [ $((${#missing_taps[@]} + ${#missing_formulae[@]} + ${#missing_casks[@]})) -eq 0 ]; then
+  ui_ok "nothing to install"
+  exit 0
 fi
-if [ ${#missing_formulae[@]} -gt 0 ] && ask "brew install: ${missing_formulae[*]}?"; then
-  brew install "${missing_formulae[@]}"
+
+# A failed tap or formula install stops the script (and marks it to run again).
+if [ ${#missing_taps[@]} -gt 0 ] &&
+  ask "add $(ui_count ${#missing_taps[@]} "Homebrew source"): $(ui_join "${missing_taps[@]}")" "$(ui_list 6 "${missing_taps[@]}")"; then
+  for t in "${missing_taps[@]}"; do
+    if ui_quiet brew tap "$t"; then
+      ui_ok "added $t"
+    else
+      ui_fail "couldn't add $t"
+      ui_output
+      ui_fix "brew tap $t"
+      exit 1
+    fi
+  done
+fi
+if [ ${#missing_formulae[@]} -gt 0 ] &&
+  ask "install $(ui_count ${#missing_formulae[@]} package): $(ui_join "${missing_formulae[@]}")" "$(ui_list 6 "${missing_formulae[@]}")"; then
+  try_install "$(ui_list 6 "${missing_formulae[@]}")" "brew install ${missing_formulae[*]}" \
+    brew install "${missing_formulae[@]}" || exit 1
 fi
 # A cask whose app is already in /Applications (installed by hand) makes brew
 # stop with an error and leave the app alone; the rest still install.
-if [ ${#missing_casks[@]} -gt 0 ] && ask "brew install --cask: ${missing_casks[*]}?"; then
+if [ ${#missing_casks[@]} -gt 0 ] &&
+  ask "install $(ui_count ${#missing_casks[@]} app): $(ui_join "${missing_casks[@]}")" "$(ui_list 6 "${missing_casks[@]}")"; then
+  # The ones that install print as one line; each failure with brew's output.
+  installed=() failed=() outputs=()
   for c in "${missing_casks[@]}"; do
-    brew install --cask "$c" || echo "packages: $c not installed (see above); continuing"
+    if ui_quiet brew install --cask "$c"; then
+      installed+=("$c")
+    else
+      outputs[${#failed[@]}]=$ui_quiet_output
+      failed+=("$c")
+    fi
+  done
+  [ ${#installed[@]} -eq 0 ] || ui_ok "installed $(ui_list 6 "${installed[@]}")"
+  for i in ${failed[@]+"${!failed[@]}"}; do
+    ui_fail "couldn't install ${failed[$i]}"
+    ui_quiet_output=${outputs[$i]}
+    ui_output
+    ui_fix "brew install --cask ${failed[$i]}"
   done
 fi
 
@@ -82,16 +142,22 @@ if command -v pacman >/dev/null 2>&1; then
   pkgs=({{ range .packages.pacman.always }}{{ . | squote }} {{ end }}{{ if not .omarchy }}{{ range .packages.pacman.base }}{{ . | squote }} {{ end }}{{ end }})
   missing=()
   for p in "${pkgs[@]}"; do pacman -Qq "$p" >/dev/null 2>&1 || missing+=("$p"); done
-  [ ${#missing[@]} -eq 0 ] && exit 0
-  # Installing on top of an out-of-date system is a partial upgrade on Arch.
-  updates="$({ pacman -Qu 2>/dev/null || true; } | wc -l)"
-  if [ "$updates" -gt 0 ]; then
-    deferred=1
-    echo "packages: $updates updates pending; run 'sudo pacman -Syu', then dots apply, to install: ${missing[*]}"
+  if [ ${#missing[@]} -eq 0 ]; then
+    ui_ok "nothing to install"
     exit 0
   fi
-  if ask "pacman -S: ${missing[*]}?"; then
-    sudo pacman -S --needed --noconfirm "${missing[@]}"
+  # Installing on top of an out-of-date system is a partial upgrade on Arch.
+  updates="$({ pacman -Qu 2>/dev/null || true; } | wc -l | tr -d ' ')"
+  if [ "$updates" -gt 0 ]; then
+    deferred=1
+    ui_warn "not installed while $(ui_count "$updates" "system update") wait: $(ui_list 6 "${missing[@]}")"
+    ui_fix "sudo pacman -Syu && dots apply"
+    exit 0
+  fi
+  if ask "install $(ui_count ${#missing[@]} package): $(ui_join "${missing[@]}")" "$(ui_list 6 "${missing[@]}")"; then
+    # sudo asks for the password on the terminal, outside the captured output.
+    try_install "$(ui_list 6 "${missing[@]}")" "sudo pacman -S --needed ${missing[*]}" \
+      sudo pacman -S --needed --noconfirm "${missing[@]}" || exit 1
   fi
 elif command -v apt-get >/dev/null 2>&1; then
   pkgs=({{ range .packages.apt }}{{ . | squote }} {{ end }})
@@ -99,13 +165,22 @@ elif command -v apt-get >/dev/null 2>&1; then
   for p in "${pkgs[@]}"; do
     dpkg-query -W -f='${Status}' "$p" 2>/dev/null | grep -q 'install ok installed' || missing+=("$p")
   done
-  [ ${#missing[@]} -eq 0 ] && exit 0
-  if ask "apt-get install: ${missing[*]}?"; then
-    sudo apt-get update
-    sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends "${missing[@]}"
+  if [ ${#missing[@]} -eq 0 ]; then
+    ui_ok "nothing to install"
+    exit 0
+  fi
+  if ask "install $(ui_count ${#missing[@]} package): $(ui_join "${missing[@]}")" "$(ui_list 6 "${missing[@]}")"; then
+    if ! ui_quiet sudo apt-get update; then
+      ui_fail "couldn't update the package lists"
+      ui_output
+      ui_fix "sudo apt-get update"
+      exit 1
+    fi
+    try_install "$(ui_list 6 "${missing[@]}")" "sudo apt-get install ${missing[*]}" \
+      sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends "${missing[@]}" || exit 1
   fi
 else
-  echo "packages: no pacman or apt-get here; skipping"
+  ui_skip "no pacman or apt-get here; skipping system packages"
 fi
 {{- end }}
 {{ end -}}

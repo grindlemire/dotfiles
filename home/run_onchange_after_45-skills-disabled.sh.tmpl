@@ -6,7 +6,11 @@
 # Re-runs when the list changes: {{ .skills.disabled | toJson | sha256sum }}
 set -euo pipefail
 
+{{ template "ui.sh" . }}
+ui_group Skills
+
 repo={{ .chezmoi.workingTree | squote }}
+unlinked=()
 for name in {{ range .skills.disabled }}{{ . | squote }} {{ end }}; do
   want="$(cd "$repo/skills/$name" 2>/dev/null && pwd -P)" || continue
   for dir in .claude/skills .agents/skills .claude-test/skills .codex-test/skills; do
@@ -14,8 +18,13 @@ for name in {{ range .skills.disabled }}{{ . | squote }} {{ end }}; do
     [ -L "$link" ] || continue
     if [ "$(cd "$link" 2>/dev/null && pwd -P)" = "$want" ]; then
       rm "$link"
-      echo "skills: unlinked disabled skill $link"
+      unlinked+=("~/$dir/$name")
     fi
   done
 done
+if [ ${#unlinked[@]} -gt 0 ]; then
+  ui_ok "unlinked disabled skills: $(ui_join "${unlinked[@]}")"
+else
+  ui_ok "no disabled skill is linked"
+fi
 {{ end -}}

@@ -327,7 +327,7 @@ case_full() { # distro
 
   # Tools aren't installed (DOTS_SKIP_TOOLS=1), but mise is, and it reads
   # both conf.d files.
-  if grep -q 'DOTS_SKIP_TOOLS=1, skipping mise install' <<<"$init_out"; then
+  if grep -Eq 'Tools +· not installing dev tools \(DOTS_SKIP_TOOLS=1\)' <<<"$init_out"; then
     pass "the mise script honoured DOTS_SKIP_TOOLS"
   else fail "the mise script didn't say it skipped for DOTS_SKIP_TOOLS"; fi
   local mise_bin out rc
