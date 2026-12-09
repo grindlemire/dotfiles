@@ -236,7 +236,7 @@ is skipped, not created.
 | `dots check` | `--staged` (default in hooks), `--range A..B` (CI), `--all` (whole tree), `--repo public\|private` |
 | `dots status`, `dots unmanaged` | |
 | `dots doctor` | `-v` (print every check, not just the problems) |
-| `dots behind` | `--quiet` (prints one line only when behind; never touches the network) |
+| `dots behind` | `--quiet` (prints only when a repo is behind; never touches the network) |
 | `dots fetch` | `--background` (detach; also writes the fetch stamp) |
 | `dots sec ...` | see Secrets |
 | `dots relay [install\|uninstall\|status]` | |
@@ -245,10 +245,11 @@ is skipped, not created.
 `dots init` and `dots update` fetch a clone that already exists and
 fast-forward it when it is clean and on its default branch. A clone with
 local edits, on another branch, or with commits of its own is reported and
-left as it is. Under `--dry-run` neither fetches; they say what they would
-fast-forward as of the last fetch. `dots update` then runs the safe apply;
-new tools and packages come from the setup scripts it runs (`20-mise` names
-the missing tools and asks), not from a `mise install` of its own.
+left as it is. Under `--dry-run`, `dots init` doesn't fetch and `dots update`
+fetches but moves nothing; both say how many new commits a fast-forward would
+bring as of that fetch. `dots update` then runs the safe apply; new tools and
+packages come from the setup scripts it runs (`20-mise` names the missing
+tools and asks), not from a `mise install` of its own.
 
 `dots init --dry-run` writes nothing outside temporary folders, which it
 removes: chezmoi init runs on copies of the chezmoi config and state there.

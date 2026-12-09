@@ -8,12 +8,14 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/grindlemire/dotfiles/dot/internal/config"
 	"github.com/grindlemire/dotfiles/dot/internal/fetch"
 	"github.com/grindlemire/dotfiles/dot/internal/run"
+	"github.com/grindlemire/dotfiles/dot/internal/ui"
 )
 
 // StaleAfter is how old the fetch stamp may get before a background fetch.
@@ -73,22 +75,27 @@ func Counts(cfg config.Config) []Repo {
 	return res
 }
 
-// Report prints one line per repo that is behind; without quiet it also
-// says "up to date" when none is.
+// Report prints a Repos line naming each repo that is behind, with the fix;
+// without quiet it also says when none is.
 func Report(cfg config.Config, quiet bool, out io.Writer) {
-	any := false
+	var behind []string
 	for _, r := range Counts(cfg) {
 		if r.OK && r.Behind > 0 {
-			any = true
 			s := "s"
 			if r.Behind == 1 {
 				s = ""
 			}
-			fmt.Fprintf(out, "%s: %d commit%s behind; run dots update\n", r.Name, r.Behind, s)
+			behind = append(behind, fmt.Sprintf("%s %d commit%s behind", r.Name, r.Behind, s))
 		}
 	}
-	if !any && !quiet {
-		fmt.Fprintln(out, "up to date")
+	p := ui.New(out)
+	p.Group("Repos")
+	switch {
+	case len(behind) > 0:
+		p.Warn("%s", strings.Join(behind, ", "))
+		p.Fix("dots update")
+	case !quiet:
+		p.OK("up to date")
 	}
 }
 

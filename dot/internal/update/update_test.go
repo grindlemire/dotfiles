@@ -8,6 +8,7 @@ import (
 	"github.com/grindlemire/dotfiles/dot/internal/config"
 	"github.com/grindlemire/dotfiles/dot/internal/run"
 	"github.com/grindlemire/dotfiles/dot/internal/run/runtest"
+	"github.com/grindlemire/dotfiles/dot/internal/ui"
 )
 
 func TestPull(t *testing.T) {
@@ -19,31 +20,38 @@ func TestPull(t *testing.T) {
 	pull := func(dryRun bool) string {
 		t.Helper()
 		var out strings.Builder
-		if err := Pull(repo, dryRun, &out); err != nil {
-			t.Fatalf("Pull: %v", err)
-		}
+		p := ui.New(&out)
+		p.Group("Repos")
+		PrintRepos(p, []Pulled{Pull(repo, dryRun)}, dryRun)
 		return out.String()
 	}
 
-	if out := pull(false); !strings.Contains(out, "up to date") {
+	if out := pull(false); out != "  Repos     ✓ dotfiles up to date\n" {
 		t.Errorf("got %q", out)
 	}
 
 	remote.Commit(t, "a", "1")
-	if out := pull(true); !strings.Contains(out, "would fast-forward 1 commit") {
+	want := "  Repos     · dotfiles would get 1 new commit\n" +
+		"              what follows is for what is checked out now, before those commits\n"
+	if out := pull(true); out != want {
 		t.Errorf("dry run: %q", out)
 	}
 	if n, _ := run.Behind(dir); n != 1 {
 		t.Fatalf("dry run moved the branch (behind %d)", n)
 	}
-	if out := pull(false); !strings.Contains(out, "fast-forwarded 1 commit") {
+	if out := pull(false); out != "  Repos     ✓ dotfiles 1 new commit\n" {
 		t.Errorf("got %q", out)
+	}
+	remote.Commit(t, "home/dot_config/zsh/10-x.zsh", "x")
+	if r := Pull(repo, false); r.New != 1 || !r.ShellChanged {
+		t.Errorf("shell change not seen: %+v", r)
 	}
 
 	// A dirty tree is left alone.
 	remote.Commit(t, "b", "2")
 	runtest.Write(t, filepath.Join(dir, "README"), "local edit\n")
-	if out := pull(false); !strings.Contains(out, "uncommitted changes") {
+	if out := pull(false); !strings.Contains(out, "! dotfiles has uncommitted changes, so dots leaves it as it is\n") ||
+		!strings.Contains(out, "fix: commit or stash them") {
 		t.Errorf("dirty: %q", out)
 	}
 	if n, _ := run.Behind(dir); n != 1 {
@@ -53,7 +61,7 @@ func TestPull(t *testing.T) {
 
 	// Another branch is left alone.
 	runtest.Git(t, dir, "checkout", "--quiet", "-b", "topic")
-	if out := pull(false); !strings.Contains(out, "on branch topic, not main") {
+	if out := pull(false); !strings.Contains(out, "dotfiles is on branch topic, not main") || !strings.Contains(out, "fix: git -C ~/dotfiles switch main") {
 		t.Errorf("other branch: %q", out)
 	}
 	runtest.Git(t, dir, "checkout", "--quiet", "main")
@@ -62,7 +70,7 @@ func TestPull(t *testing.T) {
 	runtest.Write(t, filepath.Join(dir, "local"), "x")
 	runtest.Git(t, dir, "add", "-A")
 	runtest.Git(t, dir, "commit", "--quiet", "-m", "local")
-	if out := pull(false); !strings.Contains(out, "can't fast-forward") {
+	if out := pull(false); !strings.Contains(out, "dotfiles has commits of its own") {
 		t.Errorf("diverged: %q", out)
 	}
 }
@@ -77,13 +85,14 @@ func TestRunCorpRelinks(t *testing.T) {
 	remote.Commit(t, "home/dot_config/zsh/10-new.zsh", "n\n")
 
 	var out strings.Builder
-	if err := Run(cfg, false, &out); err != nil {
+	res, err := Run(cfg, false, ui.New(&out))
+	if err != nil {
 		t.Fatalf("Run: %v\n%s", err, out.String())
 	}
-	for _, want := range []string{"fast-forwarded 1 commit", "linked ~/.zshrc", "linked ~/.config/zsh/10-new.zsh"} {
-		if !strings.Contains(out.String(), want) {
-			t.Errorf("missing %q in:\n%s", want, out.String())
-		}
+	want := "  Repos     ✓ dotfiles 1 new commit\n" +
+		"  Files     ✓ linked 2: ~/.zshrc, ~/.config/zsh/10-new.zsh\n" // the fixture has no git config
+	if !strings.HasPrefix(out.String(), want) || !res.ShellChanged {
+		t.Errorf("got (shell changed %v):\n%s\nwant:\n%s", res.ShellChanged, out.String(), want)
 	}
 	if strings.Contains(out.String(), "mise") {
 		t.Errorf("corp ran mise:\n%s", out.String())

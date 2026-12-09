@@ -13,6 +13,7 @@ import (
 
 	"github.com/grindlemire/dotfiles/dot/internal/config"
 	"github.com/grindlemire/dotfiles/dot/internal/run"
+	"github.com/grindlemire/dotfiles/dot/internal/ui"
 )
 
 // Main runs the command with the arguments after its name and returns the
@@ -53,13 +54,18 @@ func Main(args []string) int {
 // without network doesn't retry at every shell start.
 func All(cfg config.Config, errOut io.Writer) error {
 	var firstErr error
+	p := ui.New(errOut)
 	for _, repo := range cfg.Repos() {
 		if !run.IsRepo(repo.Dir) {
 			continue
 		}
 		r := run.Runner{Dir: repo.Dir, Env: []string{"GIT_TERMINAL_PROMPT=0"}}
 		if _, err := r.Output("git", "fetch", "--quiet"); err != nil {
-			fmt.Fprintf(errOut, "%s: fetch failed: %v\n", repo.Name, err)
+			if firstErr == nil {
+				p.Group("Repos")
+			}
+			p.Fail("couldn't fetch %s", repo.Name)
+			p.Detail("%v", err)
 			if firstErr == nil {
 				firstErr = err
 			}

@@ -25,7 +25,7 @@ func TestReport(t *testing.T) {
 	if got := report(true); got != "" {
 		t.Errorf("quiet, up to date: %q", got)
 	}
-	if got := report(false); got != "up to date\n" {
+	if got := report(false); got != "  Repos     ✓ up to date\n" {
 		t.Errorf("not quiet, up to date: %q", got)
 	}
 
@@ -37,7 +37,8 @@ func TestReport(t *testing.T) {
 	}
 	runtest.Git(t, cfg.PublicDir, "fetch", "--quiet")
 	runtest.Git(t, cfg.PrivateDir, "fetch", "--quiet")
-	want := "dotfiles: 2 commits behind; run dots update\ndotfiles-private: 1 commit behind; run dots update\n"
+	want := "  Repos     ! dotfiles 2 commits behind, dotfiles-private 1 commit behind\n" +
+		"              fix: dots update\n"
 	if got := report(true); got != want {
 		t.Errorf("got %q, want %q", got, want)
 	}
