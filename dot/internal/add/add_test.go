@@ -267,8 +267,16 @@ func TestAddNoMeansNothingRuns(t *testing.T) {
 	os.Mkdir(filepath.Join(w.pub, ".gitstack"), 0o755)
 	var out bytes.Buffer
 	// not on the default branch: no switch
-	exec.Command("git", "-C", w.pub, "commit", "-q", "--allow-empty", "-m", "init").Run()
-	exec.Command("git", "-C", w.pub, "switch", "-q", "-c", "work").Run()
+	// An identity of its own: the test's git has no global config, and CI's
+	// Linux runners can't guess one.
+	for _, args := range [][]string{
+		{"-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "--allow-empty", "-m", "init"},
+		{"switch", "-q", "-c", "work"},
+	} {
+		if out, err := exec.Command("git", append([]string{"-C", w.pub}, args...)...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v %s", args, err, out)
+		}
+	}
 	if err := Add(w.env("n\n", &out, "chezmoi", "gs"), Options{Path: filepath.Join(w.home, ".zshrc"), Where: "public"}); err != nil {
 		t.Fatalf("Add: %v\n%s", err, out.String())
 	}

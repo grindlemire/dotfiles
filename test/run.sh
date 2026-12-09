@@ -361,7 +361,7 @@ case_full() { # distro
   echo "  \$ dots apply  (exit $rc)"
   echo "$out" | tail -n 40 | indent
   if [ "$rc" -eq 0 ]; then pass "second dots apply exited 0"; else fail "second dots apply exited $rc"; fi
-  if grep -q '^skip:' <<<"$out"; then fail "second dots apply reported skips"; fi
+  if grep -q "isn't from dots, so dots leaves it alone" <<<"$out"; then fail "second dots apply reported skips"; fi
   if [ "$before" = "$after" ]; then pass "second dots apply changed nothing in ~"; else
     fail "second dots apply changed files in ~:"
     diff <(echo "$before") <(echo "$after") | head -40 | indent
@@ -434,12 +434,12 @@ case_partial() { # distro
     sum=$(in_sh "$c" "test -f ~/$f && ! test -L ~/$f && md5sum < ~/$f")
     if [ "$sum" = "$want" ]; then pass "~/$f untouched"; else fail "~/$f was changed, replaced or removed"; fi
   done
-  if grep -Eq '^skip: .*\.zshrc' <<<"$init_out"; then pass "init reported ~/.zshrc as skipped"; else
-    fail "init didn't report ~/.zshrc as skipped (want a line 'skip: <path> exists ...')"
+  if grep -Eq "~/\.zshrc is already there and isn't from dots" <<<"$init_out"; then pass "init reported ~/.zshrc as skipped"; else
+    fail "init didn't report ~/.zshrc as skipped (want '! ~/.zshrc is already there and isn't from dots ...')"
   fi
   # ~/.gitconfig is create_ in the public source: chezmoi leaves an existing
   # one alone without it being a conflict, so a skip line is optional.
-  if grep -Eq '^skip: .*\.gitconfig' <<<"$init_out"; then pass "init reported ~/.gitconfig as skipped"; else
+  if grep -Eq "~/\.gitconfig is already there and isn't from dots" <<<"$init_out"; then pass "init reported ~/.gitconfig as skipped"; else
     note "init didn't mention ~/.gitconfig (fine: it's create_, so chezmoi leaves it alone anyway)"
   fi
   # The rest of the setup still went ahead.
