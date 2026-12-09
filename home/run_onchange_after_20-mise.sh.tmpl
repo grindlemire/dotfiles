@@ -8,6 +8,11 @@
 # Re-runs when those files change: {{ include "dot_config/mise/conf.d/10-dotfiles.toml" | sha256sum }}
 # {{ if eq .chezmoi.os "linux" }}{{ include "dot_config/mise/conf.d/15-linux.toml" | sha256sum }}{{ else }}not linux{{ end }}
 # {{ if $extras }}{{ include "dot_config/mise/conf.d/20-extras.toml" | sha256sum }}{{ else }}no extras{{ end }}
+# and when any mise config on this machine changes, the private repo's
+# included (dots applies every file before any script runs):
+{{- range glob (joinPath .chezmoi.homeDir ".config" "mise" "conf.d" "*.toml") }}
+# {{ base . }} {{ include . | sha256sum }}
+{{- end }}
 # and after a run that skipped (the time of its marker): {{ with stat $pending }}{{ .modTime }}{{ end }}
 # DOTS_SKIP_TOOLS=1 skips the install (tests); its value, rendered here, makes
 # the next run without it install: {{ env "DOTS_SKIP_TOOLS" | quote }}
