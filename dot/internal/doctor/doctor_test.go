@@ -6,11 +6,25 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/grindlemire/dotfiles/dot/internal/config"
 	"github.com/grindlemire/dotfiles/dot/internal/fsx"
 	"github.com/grindlemire/dotfiles/dot/internal/run/runtest"
+	"github.com/grindlemire/dotfiles/dot/internal/ui"
 )
+
+// section runs check in a Git section and returns what it prints, every
+// check when verbose.
+func section(verbose bool, check func(s *ui.Section)) string {
+	var b strings.Builder
+	p := ui.New(&b)
+	p.Verbose = verbose
+	s := p.Section("Git", "all good")
+	check(s)
+	s.Done()
+	return b.String()
+}
 
 func TestMiseProblems(t *testing.T) {
 	out := `version: 2026.12.4
@@ -36,6 +50,12 @@ env_vars:
 	if got := miseProblems(out); !reflect.DeepEqual(got, want) {
 		t.Errorf("got %q", got)
 	}
+	if text, fix := misePlain(want[0]); text != "mise isn't active in this shell" || !strings.HasPrefix(fix, "open a new terminal") {
+		t.Errorf("not activated: %q, fix %q", text, fix)
+	}
+	if text, fix := misePlain(want[1]); text != "mise: failed to load settings: No such file or directory (os error 2)" || fix != "mise doctor" {
+		t.Errorf("other problem: %q, fix %q", text, fix)
+	}
 }
 
 func TestCorpRepoChecks(t *testing.T) {
@@ -43,14 +63,45 @@ func TestCorpRepoChecks(t *testing.T) {
 	t.Setenv("PATH", "/usr/bin:/bin")
 	cfg := config.Defaults("acme")
 	cfg.Profile = "corp"
-	var out strings.Builder
-	r := &Report{out: &out}
-	Run(cfg, r)
-	if r.fails != 1 || !strings.Contains(out.String(), "fail  dotfiles: not cloned") {
-		t.Errorf("want one fail for the missing public clone:\n%s", out.String())
+	for _, verbose := range []bool{false, true} {
+		var out strings.Builder
+		p := ui.New(&out)
+		p.Verbose = verbose
+		Run(cfg, true, p)
+		if _, fails := p.Problems(); fails != 1 || !strings.Contains(out.String(), "✗ dotfiles isn't cloned at ~/dotfiles\n              fix: dots init\n") {
+			t.Errorf("want one fail for the missing public clone:\n%s", out.String())
+		}
+		for _, full := range []string{"chezmoi", "ssh agent", "Secrets", "Tools"} {
+			if strings.Contains(out.String(), full) {
+				t.Errorf("corp doctor checked full-profile things (%s):\n%s", full, out.String())
+			}
+		}
 	}
-	if strings.Contains(out.String(), "chezmoi") || strings.Contains(out.String(), "ssh agent") {
-		t.Errorf("corp doctor checked full-profile things:\n%s", out.String())
+}
+
+// TestQuietGroups: a group with no problem is its one all-good line; one
+// with a problem shows only the problem and its fix.
+func TestQuietGroups(t *testing.T) {
+	home := runtest.FakeHome(t)
+	t.Setenv("PATH", "/usr/bin:/bin")
+	cfg := config.Defaults("acme")
+	cfg.Profile = "corp"
+	runtest.Must(t, os.MkdirAll(filepath.Join(home, ".config"), 0o755))
+	runtest.Must(t, os.Symlink(filepath.Join(cfg.PublicDir, "gone"), filepath.Join(home, ".config", "gone")))
+	var out strings.Builder
+	p := ui.New(&out)
+	Run(cfg, false, p)
+	got := out.String()
+	for _, want := range []string{
+		"  Setup     ! there's no dots config yet, so dots uses the defaults\n              fix: dots init\n",
+		"! 1 link points to files the repos no longer have: ~/.config/gone\n              fix: rm ~/.config/gone\n",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("missing %q in:\n%s", want, got)
+		}
+	}
+	if strings.Contains(got, "✓") {
+		t.Errorf("quiet output shows ok checks in a group with problems:\n%s", got)
 	}
 }
 
@@ -62,10 +113,9 @@ func TestGhostscriptIsNotGitStack(t *testing.T) {
 	runtest.Write(t, gs, "#!/bin/sh\necho 10.08.0\n")
 	runtest.Must(t, os.Chmod(gs, 0o755))
 	t.Setenv("PATH", filepath.Dir(gs)+":/usr/bin:/bin")
-	var out strings.Builder
-	checkTools(true, &Report{out: &out})
-	if !strings.Contains(out.String(), "isn't GitStack's gs") {
-		t.Errorf("Ghostscript not called out:\n%s", out.String())
+	got := section(false, func(s *ui.Section) { checkTools(s, true) })
+	if !strings.Contains(got, "the gs on PATH (~/bin/gs) is Ghostscript, not GitStack\n              fix: mise install\n") {
+		t.Errorf("Ghostscript not called out:\n%s", got)
 	}
 }
 
@@ -77,9 +127,7 @@ func TestSigningFollowsGit(t *testing.T) {
 	runtest.Write(t, filepath.Join(home, ".config/git/config"), "[include]\n\tpath = ~/.config/git/identity\n")
 	runtest.Write(t, filepath.Join(home, ".config/git/identity"), "[user]\n\tsigningkey = ssh-ed25519 AAAA\n[commit]\n\tgpgsign = true\n[gpg]\n\tformat = ssh\n")
 	runtest.Write(t, filepath.Join(home, ".gitconfig"), "")
-	var out strings.Builder
-	checkSigning(&Report{out: &out})
-	if got := out.String(); got != "ok    git signing: ssh signing on\n" {
+	if got := section(true, checkSigning); got != "  Git       ✓ commits signed with ssh\n" {
 		t.Errorf("got %q", got)
 	}
 }
@@ -94,18 +142,17 @@ func TestGitconfigOverrides(t *testing.T) {
 	check := func(gitconfig string) string {
 		t.Helper()
 		runtest.Write(t, filepath.Join(home, ".gitconfig"), gitconfig)
-		var out strings.Builder
-		checkGitconfigOverrides(&Report{out: &out})
-		return out.String()
+		return section(true, checkGitconfigOverrides)
 	}
-	if got := check(""); got != "ok    git: ~/.gitconfig overrides no managed setting\n" {
+	if got := check(""); got != "  Git       ✓ ~/.gitconfig overrides nothing dots sets\n" {
 		t.Errorf("empty: %q", got)
 	}
-	if got := check("[credential \"https://github.com\"]\n\thelper = gh\n"); !strings.HasPrefix(got, "ok ") {
+	if got := check("[credential \"https://github.com\"]\n\thelper = gh\n"); !strings.Contains(got, "✓") {
 		t.Errorf("a tool's key: %q", got)
 	}
 	got := check("[user]\n\temail = old@example.com\n[pull]\n\trebase = true\n[include]\n\tpath = ~/old.gitconfig\n")
-	if !strings.Contains(got, "sets user.email, pull.rebase, include.path, which win") {
+	if !strings.Contains(got, "! ~/.gitconfig sets user.email, pull.rebase, include.path, and git reads it last") ||
+		!strings.Contains(got, "fix: move what you want to keep to ~/.config/git/local.gitconfig") {
 		t.Errorf("overrides: %q", got)
 	}
 }
@@ -174,6 +221,38 @@ func TestDotsCopies(t *testing.T) {
 	}
 }
 
+// TestDotsCopiesFix: the fix removes every copy but the one go install
+// makes, or, without one, every copy but the first.
+func TestDotsCopiesFix(t *testing.T) {
+	home := runtest.FakeHome(t)
+	gobin, other := filepath.Join(home, "go", "bin"), filepath.Join(home, "my bin")
+	for _, d := range []string{gobin, other} {
+		runtest.Write(t, filepath.Join(d, "dots"), "#!/bin/sh\n")
+		runtest.Must(t, os.Chmod(filepath.Join(d, "dots"), 0o755))
+	}
+	t.Setenv("PATH", other+":"+gobin)
+	got := section(false, checkDotsCopies)
+	if !strings.Contains(got, "! dots is on PATH 2 times, and the first one runs: ~/my bin/dots, ~/go/bin/dots\n") ||
+		!strings.Contains(got, "fix: rm ~/'my bin/dots'\n") {
+		t.Errorf("got:\n%s", got)
+	}
+}
+
+func TestAgo(t *testing.T) {
+	for d, want := range map[time.Duration]string{
+		20 * time.Second:         "just now",
+		time.Minute:              "1 minute ago",
+		13 * time.Minute:         "13 minutes ago",
+		5 * time.Hour:            "5 hours ago",
+		9 * 24 * time.Hour:       "9 days ago",
+		47*time.Hour + time.Hour: "2 days ago",
+	} {
+		if got := ago(d); got != want {
+			t.Errorf("ago(%v) = %q, want %q", d, got, want)
+		}
+	}
+}
+
 // TestIdentities: each per-org identity is checked in a repo where its
 // includeIf holds. A [user] in ~/.gitconfig, which git reads after
 // everything in ~/.config/git/config, wins over the org's email: the bug
@@ -205,39 +284,58 @@ func TestIdentities(t *testing.T) {
 	githubSigningKeys = func() ([]string, bool) { ghCalls++; return ghKeys, true }
 	t.Cleanup(func() { githubSigningKeys = old })
 
-	check := func() string {
+	check := func(verbose bool) string {
 		t.Helper()
 		ghCalls = 0
-		var out strings.Builder
-		checkIdentities(&Report{out: &out})
+		o := readOrgs()
+		if names := o.names(); !reflect.DeepEqual(names, []string{"acme"}) {
+			t.Errorf("names %q", names)
+		}
+		got := section(verbose, func(s *ui.Section) { checkIdentities(s, o) })
 		if ghCalls > 1 {
 			t.Errorf("gh asked %d times in one run", ghCalls)
 		}
-		return out.String()
+		return got
 	}
 
-	want := "ok    git identity acme (gitdir:~/code/acme/): me@acme.example, signing key ~/.ssh/acme.pub\n" +
-		"ok    git identity acme (hasconfig:remote.*.url:git@github.com:acme/**): me@acme.example, signing key ~/.ssh/acme.pub\n" +
-		"ok    git identity acme (gitdir:~/code/gone/): no ~/code/gone here\n"
-	if got := check(); got != want {
+	want := "  Git       ✓ acme: me@acme.example in ~/code/acme/\n" +
+		"            ✓ acme: me@acme.example for remotes git@github.com:acme/**\n" +
+		"            · acme in ~/code/gone/: skipped, the folder isn't on this machine\n"
+	if got := check(true); got != want {
 		t.Errorf("clean:\n%s\nwant:\n%s", got, want)
+	}
+	if got := check(false); got != "  Git       ✓ all good\n" {
+		t.Errorf("clean, quiet: %q", got)
 	}
 
 	ghKeys = nil
-	if got := check(); strings.Count(got, "not registered on GitHub as a signing key: gh ssh-key add ~/.ssh/acme.pub --type signing") != 2 {
+	if got := check(false); got != "  Git       ! the acme identity: its signing key isn't on GitHub, so its commits show as unverified\n"+
+		"              fix: gh ssh-key add ~/.ssh/acme.pub --type signing\n" {
 		t.Errorf("unregistered key:\n%s", got)
 	}
 	ghKeys = []string{"ssh-ed25519 AAAAacme"}
 
+	// both conditions lose to ~/.gitconfig: one line says so
 	runtest.Write(t, h(".gitconfig"), "[user]\n\temail = me@example.com\n")
-	got := check()
-	if n := strings.Count(got, "warn  git identity acme ("); n != 2 {
-		t.Errorf("want both conditions to warn, got %d:\n%s", n, got)
+	got := check(false)
+	if n := strings.Count(got, "!"); n != 1 {
+		t.Errorf("want one problem line for both conditions, got %d:\n%s", n, got)
 	}
-	if !strings.Contains(got, "commits use me@example.com, not me@acme.example") || !strings.Contains(got, "git config --show-origin --get-all user.email") {
+	if !strings.Contains(got, "! the acme identity: commits use me@example.com, not me@acme.example\n") ||
+		!strings.Contains(got, "fix: git config --show-origin --get-all user.email") {
 		t.Errorf("override not explained:\n%s", got)
 	}
 	runtest.Must(t, os.Remove(h(".gitconfig")))
+
+	// only the gitdir condition loses: the line names it
+	runtest.Write(t, h(".config/git/config"), "[include]\n\tpath = ~/.config/git/identity\n[include]\n\tpath = ~/.config/git/orgs.gitconfig\n"+
+		"[includeIf \"gitdir:~/code/acme/\"]\n\tpath = ~/.config/git/late.gitconfig\n")
+	runtest.Write(t, h(".config/git/late.gitconfig"), "[user]\n\temail = late@example.com\n")
+	got = check(true)
+	if !strings.Contains(got, "✓ acme: me@acme.example for remotes git@github.com:acme/**\n") ||
+		!strings.Contains(got, "! the acme identity: commits use late@example.com, not me@acme.example (in ~/code/acme/)\n") {
+		t.Errorf("one condition losing:\n%s", got)
+	}
 
 	if _, err := os.Stat(h("code/gone")); !os.IsNotExist(err) {
 		t.Errorf("the missing folder was created (%v)", err)
@@ -253,14 +351,12 @@ func TestIdentities(t *testing.T) {
 // includeIf lines, one ok line.
 func TestIdentitiesNone(t *testing.T) {
 	home := runtest.FakeHome(t)
-	var out strings.Builder
-	checkIdentities(&Report{out: &out})
-	if out.String() != "" {
-		t.Errorf("no orgs.gitconfig: %q", out.String())
+	check := func(s *ui.Section) { checkIdentities(s, readOrgs()) }
+	if got := section(true, check); got != "" {
+		t.Errorf("no orgs.gitconfig: %q", got)
 	}
 	runtest.Write(t, filepath.Join(home, ".config/git/orgs.gitconfig"), "[include]\n\tpath = ~/.config/git/allowed_signers.gitconfig\n")
-	checkIdentities(&Report{out: &out})
-	if got := out.String(); got != "ok    git identities: ~/.config/git/orgs.gitconfig has no per-org identities\n" {
+	if got := section(true, check); got != "  Git       ✓ no per-org identities in ~/.config/git/orgs.gitconfig\n" {
 		t.Errorf("no includeIf: %q", got)
 	}
 }

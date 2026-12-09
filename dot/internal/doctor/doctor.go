@@ -1,19 +1,21 @@
-// Package doctor implements `dots doctor`: one line per check, ok, warn or
-// fail. It only reads; it exits nonzero only when a check fails. See
-// ../../CONTRACT.md.
+// Package doctor implements `dots doctor`: it checks the machine and prints
+// the results in groups through internal/ui. A group where every check is
+// fine is one line; a problem is one line plus the command that fixes it; -v
+// prints every check. It only reads, and exits nonzero only when a check
+// fails. See ../../CONTRACT.md.
 package doctor
 
 import (
 	"errors"
 	"flag"
 	"fmt"
-	"io"
 	"io/fs"
 	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"sort"
 	"strings"
@@ -25,40 +27,19 @@ import (
 	"github.com/grindlemire/dotfiles/dot/internal/fetch"
 	"github.com/grindlemire/dotfiles/dot/internal/fsx"
 	"github.com/grindlemire/dotfiles/dot/internal/run"
+	"github.com/grindlemire/dotfiles/dot/internal/ui"
 )
 
-// Level is a check's outcome.
-type Level int
+const usage = `usage: dots doctor [-v]
 
-const (
-	OK Level = iota
-	Warn
-	Fail
-)
-
-func (l Level) String() string { return [...]string{"ok", "warn", "fail"}[l] }
-
-// Report collects check lines.
-type Report struct {
-	out   io.Writer
-	fails int
-	warns int
-}
-
-func (r *Report) add(l Level, format string, a ...any) {
-	switch l {
-	case Fail:
-		r.fails++
-	case Warn:
-		r.warns++
-	}
-	fmt.Fprintf(r.out, "%-5s %s\n", l, fmt.Sprintf(format, a...))
-}
+  -v  print every check, not just the problems`
 
 // Main runs the command with the arguments after its name and returns the
 // process exit code.
 func Main(args []string) int {
 	fset := flag.NewFlagSet("dots doctor", flag.ContinueOnError)
+	verbose := fset.Bool("v", false, "print every check, not just the problems")
+	fset.Usage = func() { fmt.Fprintln(os.Stderr, usage) }
 	if err := fset.Parse(args); err != nil {
 		if err == flag.ErrHelp {
 			return 0
@@ -66,103 +47,174 @@ func Main(args []string) int {
 		return 2
 	}
 	if fset.NArg() > 0 {
-		fmt.Fprintln(os.Stderr, "usage: dots doctor")
+		fmt.Fprintln(os.Stderr, usage)
 		return 2
 	}
+	p := ui.New(os.Stdout)
+	p.Verbose = *verbose
 	cfg, exists, err := config.Load()
-	r := &Report{out: os.Stdout}
 	if err != nil {
-		r.add(Fail, "config: %v", err)
+		s := p.Section("Setup", "")
+		s.Add(ui.Fail, fmt.Sprintf("the dots config can't be read: %v", err), "$EDITOR "+shellPath(config.Path()))
+		s.Done()
+		p.Summary("")
 		return 1
 	}
-	if !exists {
-		r.add(Warn, "config: %s doesn't exist; using defaults (dots init writes it)", config.Collapse(config.Path()))
-	} else {
-		r.add(OK, "config: %s (profile %s)", config.Collapse(config.Path()), cfg.Profile)
-	}
-	Run(cfg, r)
-	fmt.Printf("\n%d failed, %d warning(s)\n", r.fails, r.warns)
-	if r.fails > 0 {
+	Run(cfg, exists, p)
+	p.Summary("everything ok")
+	if _, fails := p.Problems(); fails > 0 {
 		return 1
 	}
 	return 0
 }
 
-// Run runs every check.
-func Run(cfg config.Config, r *Report) {
+// Run runs every check and prints them, a group at a time. exists says
+// whether the config file cfg came from exists.
+func Run(cfg config.Config, exists bool, p *ui.Printer) {
 	full := cfg.Profile == "full"
-	checkDotsCopies(r)
-	checkTools(full, r)
-	checkRepos(cfg, r)
-	checkBehind(cfg, r)
-	checkLinks(cfg, r)
-	if full {
-		checkPlan(cfg, r)
-		checkLeftovers(cfg, r)
-		checkMise(r)
-		checkSSHAgent(r)
-		checkSigning(r)
-		checkGitconfigOverrides(r)
-		checkIdentities(r)
-		checkOp(r)
-	} else {
-		checkCorpLinks(cfg, r)
+
+	good := "config, tools, both repos clean and up to date"
+	if !full {
+		good = "config, git, the repo clean and up to date"
 	}
+	setup := p.Section("Setup", good)
+	checkConfig(setup, cfg, exists)
+	checkTools(setup, full)
+	checkRepos(setup, cfg)
+	checkBehind(setup, cfg)
+	setup.Done()
+
+	good = "applied, nothing skipped, no broken or leftover links"
+	if !full {
+		good = "corp links in place, no broken links"
+	}
+	files := p.Section("Files", good)
+	checkDotsCopies(files)
+	checkLinks(files, cfg)
+	if full {
+		checkPlan(files, cfg)
+		checkLeftovers(files, cfg)
+	} else {
+		checkCorpLinks(files, cfg)
+	}
+	files.Done()
+	if !full {
+		return
+	}
+
+	tools := p.Section("Tools", "mise has no problems")
+	checkMise(tools)
+	tools.Done()
+
+	o := readOrgs()
+	good = "signing on; ~/.gitconfig overrides nothing"
+	if names := o.names(); len(names) > 0 {
+		good = "signing on; personal and " + joinAnd(names) + " identities right"
+	}
+	git := p.Section("Git", good)
+	checkSigning(git)
+	checkGitconfigOverrides(git)
+	checkIdentities(git, o)
+	git.Done()
+
+	op := opState()
+	good = "ssh agent answers"
+	if op != opMissing {
+		good += "; " + op.String()
+	}
+	secrets := p.Section("Secrets", good)
+	checkSSHAgent(secrets)
+	checkOp(secrets, op)
+	secrets.Done()
 }
 
 var short = run.Runner{Timeout: 10 * time.Second}
 
-func checkTools(full bool, r *Report) {
+func checkConfig(s *ui.Section, cfg config.Config, exists bool) {
+	if !exists {
+		s.Add(ui.Warn, "there's no dots config yet, so dots uses the defaults", "dots init")
+		return
+	}
+	s.OK("config %s, profile %s", config.Collapse(config.Path()), cfg.Profile)
+}
+
+func checkTools(s *ui.Section, full bool) {
 	type tool struct {
 		name     string
+		what     string // how a problem line names it
 		required bool
-		why      string
+		fix      string
 	}
-	tools := []tool{{"git", true, ""}}
+	gitFix := ""
+	if runtime.GOOS == "darwin" {
+		gitFix = "xcode-select --install"
+	}
+	tools := []tool{{"git", "git", true, gitFix}}
 	if full {
+		opFix := ""
+		if runtime.GOOS == "darwin" {
+			opFix = "brew install --cask 1password-cli"
+		}
 		tools = append(tools,
-			tool{"chezmoi", true, "dots init installs it"},
-			tool{"mise", true, "dots init installs it"},
-			tool{"gh", false, "mise installs it"},
-			tool{"gs", false, "mise installs it"},
-			tool{"op", false, "1Password CLI, for dots sec"},
-			tool{"claude", false, "Claude Code"},
+			tool{"chezmoi", "chezmoi", true, "dots init"},
+			tool{"mise", "mise", true, "dots init"},
+			tool{"gh", "gh", false, "mise install"},
+			tool{"gs", "GitStack (gs)", false, "mise install"},
+			tool{"op", "the 1Password CLI (op)", false, opFix},
+			tool{"claude", "Claude Code", false, "curl -fsSL https://claude.ai/install.sh | bash"},
 		)
 	}
 	for _, t := range tools {
+		mark := ui.Warn
+		if t.required {
+			mark = ui.Fail
+		}
+		var fixes []string
+		if t.fix != "" {
+			fixes = []string{t.fix}
+		}
 		p, ok := run.Look(t.name)
 		if t.name == "gs" {
 			p, ok = run.GitStack()
 			if other, err := exec.LookPath("gs"); !ok && err == nil {
-				r.add(Warn, "gs: %s isn't GitStack's gs (Ghostscript?); %s", config.Collapse(other), t.why)
+				s.Add(mark, fmt.Sprintf("the gs on PATH (%s) is Ghostscript, not GitStack", config.Collapse(other)), fixes...)
 				continue
 			}
 		}
-		switch {
-		case ok:
-			r.add(OK, "%s: %s", t.name, config.Collapse(p))
-		case t.required:
-			r.add(Fail, "%s: not installed (%s)", t.name, orDefault(t.why, "install it"))
-		default:
-			r.add(Warn, "%s: not installed (%s)", t.name, t.why)
+		if ok {
+			s.OK("%s at %s", t.name, config.Collapse(p))
+			continue
 		}
+		s.Add(mark, t.what+" isn't installed", fixes...)
 	}
 }
 
 // checkDotsCopies warns when more than one dots is on PATH: the first one
 // runs, and an old copy (an earlier go install that went to another folder)
 // quietly hides fixes.
-func checkDotsCopies(r *Report) {
+func checkDotsCopies(s *ui.Section) {
 	copies := dotsCopies(os.Getenv("PATH"))
-	if len(copies) < 2 {
+	switch len(copies) {
+	case 0:
+		return
+	case 1:
+		s.OK("one dots on PATH: %s", config.Collapse(copies[0]))
 		return
 	}
-	var shown []string
+	var shown, stale []string
+	gobin := filepath.Join(config.Home(), "go", "bin", "dots")
+	keep := copies[0]
+	if slices.Contains(copies, gobin) {
+		keep = gobin // where go install puts it
+	}
 	for _, c := range copies {
 		shown = append(shown, config.Collapse(c))
+		if c != keep {
+			stale = append(stale, shellPath(c))
+		}
 	}
-	r.add(Warn, "dots: %d copies on PATH; the first runs: %s (remove the stale ones; go install puts dots in ~/go/bin)",
-		len(copies), strings.Join(shown, ", "))
+	s.Add(ui.Warn, fmt.Sprintf("dots is on PATH %d times, and the first one runs: %s", len(copies), strings.Join(shown, ", ")),
+		"rm "+strings.Join(stale, " "))
 }
 
 // dotsCopies lists every executable named dots in the folders of path, in
@@ -200,64 +252,126 @@ func orDefault(s, d string) string {
 	return s
 }
 
-func checkRepos(cfg config.Config, r *Report) {
+func checkRepos(s *ui.Section, cfg config.Config) {
 	for _, repo := range cfg.Repos() {
 		where := config.Collapse(repo.Dir)
 		if !run.IsRepo(repo.Dir) {
+			mark := ui.Fail
 			if repo.Private {
-				r.add(Warn, "%s: not cloned at %s (dots init adds it)", repo.Name, where)
-			} else {
-				r.add(Fail, "%s: not cloned at %s (run dots init)", repo.Name, where)
+				mark = ui.Warn
 			}
+			s.Add(mark, fmt.Sprintf("%s isn't cloned at %s", repo.Name, where), "dots init")
 			continue
 		}
 		branch, def := run.CurrentBranch(repo.Dir), run.DefaultBranch(repo.Dir)
+		var switchFix []string
+		if def != "" {
+			switchFix = []string{"git -C " + shellPath(repo.Dir) + " switch " + def}
+		}
 		switch {
 		case branch == "":
-			r.add(Warn, "%s: HEAD is detached (dots update won't fast-forward it)", repo.Name)
+			s.Add(ui.Warn, repo.Name+" isn't on a branch, so dots update won't bring it up to date", switchFix...)
 		case def != "" && branch != def:
-			r.add(Warn, "%s: on branch %s, not %s (dots update won't fast-forward it)", repo.Name, branch, def)
+			s.Add(ui.Warn, fmt.Sprintf("%s is on branch %s, not %s, so dots update won't bring it up to date", repo.Name, branch, def), switchFix...)
 		default:
-			r.add(OK, "%s: cloned at %s, on %s", repo.Name, where, branch)
+			s.OK("%s at %s, on %s", repo.Name, where, branch)
 		}
 		dirty, err := run.Dirty(repo.Dir)
 		switch {
 		case err != nil:
-			r.add(Warn, "%s: git status failed: %v", repo.Name, err)
+			s.Add(ui.Warn, "can't tell whether "+repo.Name+" has uncommitted changes", "git -C "+shellPath(repo.Dir)+" status")
 		case dirty != "":
 			n := len(strings.Split(dirty, "\n"))
-			r.add(Warn, "%s: %d uncommitted change(s) (see dots status)", repo.Name, n)
+			s.Add(ui.Warn, fmt.Sprintf("%s has %s", repo.Name, plural(n, "uncommitted change", "uncommitted changes")), "dots status")
 		default:
-			r.add(OK, "%s: clean", repo.Name)
+			s.OK("%s clean", repo.Name)
 		}
 	}
 }
 
-func checkBehind(cfg config.Config, r *Report) {
+func checkBehind(s *ui.Section, cfg config.Config) {
 	for _, b := range behind.Counts(cfg) {
 		switch {
 		case !b.OK:
 			// not cloned (reported above) or no upstream
 		case b.Behind > 0:
-			r.add(Warn, "%s: %d commit(s) behind its upstream (run dots update)", b.Name, b.Behind)
+			s.Add(ui.Warn, fmt.Sprintf("%s is %s behind", b.Name, plural(b.Behind, "commit", "commits")), "dots update")
 		default:
-			r.add(OK, "%s: up to date with the last fetch", b.Name)
+			s.OK("%s up to date with the last fetch", b.Name)
 		}
 	}
 	age, ok := fetch.StampAge()
 	switch {
 	case !ok:
-		r.add(Warn, "fetch: never fetched by dots (dots fetch, or wait for the shell's daily fetch)")
+		s.Add(ui.Warn, "dots has never fetched the repos", "dots fetch")
 	case age > 7*24*time.Hour:
-		r.add(Warn, "fetch: last fetch was %d days ago (dots fetch)", int(age.Hours()/24))
+		s.Add(ui.Warn, "the repos were last fetched "+ago(age), "dots fetch")
 	default:
-		r.add(OK, "fetch: last fetch %s ago", age.Round(time.Minute))
+		s.OK("last fetched %s", ago(age))
 	}
+}
+
+// ago says how long ago something was, in the largest whole unit.
+func ago(d time.Duration) string {
+	switch {
+	case d < time.Minute:
+		return "just now"
+	case d < time.Hour:
+		return plural(int(d.Minutes()), "minute", "minutes") + " ago"
+	case d < 48*time.Hour:
+		return plural(int(d.Hours()), "hour", "hours") + " ago"
+	}
+	return plural(int(d.Hours()/24), "day", "days") + " ago"
+}
+
+func plural(n int, one, many string) string {
+	if n == 1 {
+		return "1 " + one
+	}
+	return fmt.Sprintf("%d %s", n, many)
+}
+
+// joinAnd joins items as "a", "a and b", "a, b and c".
+func joinAnd(items []string) string {
+	if len(items) < 2 {
+		return strings.Join(items, "")
+	}
+	return strings.Join(items[:len(items)-1], ", ") + " and " + items[len(items)-1]
+}
+
+// shellPath writes p for a fix line: as ~/... when it can, quoted when the
+// shell would split or expand it.
+func shellPath(p string) string {
+	c := config.Collapse(p)
+	if !strings.ContainsAny(c, " \t'\"$`\\*?[](){}&;|<>!#") {
+		return c
+	}
+	q := func(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
+	if rest, ok := strings.CutPrefix(c, "~/"); ok {
+		return "~/" + q(rest)
+	}
+	return q(c)
+}
+
+func shellPaths(ps []string) string {
+	var out []string
+	for _, p := range ps {
+		out = append(out, shellPath(p))
+	}
+	return strings.Join(out, " ")
+}
+
+func collapseAll(ps []string) []string {
+	var out []string
+	for _, p := range ps {
+		out = append(out, config.Collapse(p))
+	}
+	return out
 }
 
 // checkLinks looks for broken symlinks into the repos at the top of $HOME and
 // in ~/.config, ~/.claude and ~/.agents (a few levels deep).
-func checkLinks(cfg config.Config, r *Report) {
+func checkLinks(s *ui.Section, cfg config.Config) {
 	repos := fsx.NewRepos(cfg.RepoDirs()...)
 	home := config.Home()
 	var broken []string
@@ -267,7 +381,7 @@ func checkLinks(cfg config.Config, r *Report) {
 			return
 		}
 		if _, err := os.Stat(p); err != nil {
-			broken = append(broken, config.Collapse(p))
+			broken = append(broken, p)
 		}
 	}
 	if entries, err := os.ReadDir(home); err == nil {
@@ -293,67 +407,72 @@ func checkLinks(cfg config.Config, r *Report) {
 		})
 	}
 	if len(broken) == 0 {
-		r.add(OK, "links: no broken links into the repos")
+		s.OK("no broken links into the repos")
 		return
 	}
-	r.add(Warn, "links: %d broken link(s) into the repos: %s", len(broken), list(broken, 5))
+	s.Add(ui.Warn, fmt.Sprintf("%s to files the repos no longer have: %s",
+		plural(len(broken), "link points", "links point"), ui.List(collapseAll(broken), 5)),
+		"rm "+shellPaths(broken))
 }
 
-func list(items []string, max int) string {
-	if len(items) <= max {
-		return strings.Join(items, ", ")
-	}
-	return strings.Join(items[:max], ", ") + fmt.Sprintf(" and %d more", len(items)-max)
-}
-
-// checkPlan runs the safe-apply plan (no changes) and reports skips.
-// skipAdvice is what to do about skipped targets: adopt for a git or ssh
-// config, else move it aside or force it.
-func skipAdvice(skips []string) string {
-	for _, s := range skips {
-		if _, ok := apply.AdoptableFor(s); ok {
-			return "dots adopt <path> keeps a git or ssh config's settings; otherwise move it aside or dots apply --force <path>"
-		}
-	}
-	return "move aside or dots apply --force <path>"
-}
-
-func checkPlan(cfg config.Config, r *Report) {
+// checkPlan works out what dots apply would do (changing nothing) and
+// reports skips and changes not made yet.
+func checkPlan(s *ui.Section, cfg config.Config) {
 	repos := fsx.NewRepos(cfg.RepoDirs()...)
 	for _, repo := range cfg.Repos() {
 		c := apply.NewChezmoi(cfg, repo, false)
 		if err := c.Ready(); err != nil {
 			if run.IsRepo(repo.Dir) {
-				r.add(Warn, "%s apply: %v", repo.Name, err)
+				s.Add(ui.Warn, repo.Name+" isn't set up for dots apply", "dots init")
 			}
 			continue
 		}
 		plan, err := apply.MakePlan(c, repos, nil)
 		if err != nil {
-			r.add(Fail, "%s apply: can't make a plan: %v", repo.Name, err)
+			s.Add(ui.Fail, fmt.Sprintf("can't work out what dots apply would change from %s: %s", repo.Name, firstLine(err.Error())),
+				"dots apply --dry-run")
 			continue
-		}
-		var skips []string
-		for _, s := range plan.Skips {
-			skips = append(skips, config.Collapse(s))
 		}
 		changes, _ := plan.Counts()
 		switch {
-		case len(skips) > 0:
-			r.add(Warn, "%s apply: %d target(s) skipped because something else is there: %s (%s)",
-				repo.Name, len(skips), list(skips, 5), skipAdvice(plan.Skips))
+		case len(plan.Skips) > 0:
+			s.Add(ui.Warn, fmt.Sprintf("dots apply skips %s from %s because something else is there: %s",
+				plural(len(plan.Skips), "file", "files"), repo.Name, ui.List(collapseAll(plan.Skips), 5)),
+				skipFixes(plan.Skips)...)
 		case changes > 0:
-			r.add(Warn, "%s apply: %d change(s) not applied yet (dots apply)", repo.Name, changes)
+			s.Add(ui.Warn, fmt.Sprintf("%s has %s dots apply hasn't made yet", repo.Name, plural(changes, "change", "changes")),
+				"dots apply")
 		default:
-			r.add(OK, "%s apply: nothing skipped", repo.Name)
+			s.OK("%s applied, nothing skipped", repo.Name)
 		}
 	}
 }
 
-// checkLeftovers warns about links into either clone that neither chezmoi
-// source manages: leftovers from the old install scripts, which point at
-// legacy repo files that go away when those scripts are retired.
-func checkLeftovers(cfg config.Config, r *Report) {
+// skipFixes says what to do about skipped targets: dots adopt keeps a git or
+// ssh config's settings; anything else is replaced with --force.
+func skipFixes(skips []string) []string {
+	var adopt, force []string
+	for _, s := range skips {
+		if _, ok := apply.AdoptableFor(s); ok {
+			adopt = append(adopt, s)
+		} else {
+			force = append(force, s)
+		}
+	}
+	var fixes []string
+	if len(adopt) > 0 {
+		fixes = append(fixes, "dots adopt "+shellPaths(adopt))
+	}
+	if len(force) > 0 {
+		fixes = append(fixes, "dots apply --force "+shellPaths(force)+" (replaces what's there; move it aside first to keep it)")
+	}
+	return fixes
+}
+
+// checkLeftovers warns about links into either clone that neither source
+// manages: leftovers from the old install scripts, which point at legacy
+// repo files that go away when those scripts are retired.
+func checkLeftovers(s *ui.Section, cfg config.Config) {
 	managed := map[string]bool{}
 	for _, repo := range cfg.Repos() {
 		c := apply.NewChezmoi(cfg, repo, false)
@@ -365,7 +484,7 @@ func checkLeftovers(cfg config.Config, r *Report) {
 		}
 		m, err := c.Managed()
 		if err != nil {
-			r.add(Warn, "leftover links: can't list what %s manages: %v", repo.Name, err)
+			s.Add(ui.Warn, "can't list what "+repo.Name+" manages, so leftover links weren't checked", "dots apply --dry-run")
 			return
 		}
 		for t := range m {
@@ -374,13 +493,16 @@ func checkLeftovers(cfg config.Config, r *Report) {
 	}
 	links := leftoverLinks(config.Home(), fsx.NewRepos(cfg.RepoDirs()...), managed)
 	if len(links) == 0 {
-		r.add(OK, "leftover links: none (every link into the repos is managed)")
+		s.OK("no leftover links: every link into the repos is managed")
 		return
 	}
+	var paths []string
 	for _, l := range links {
-		r.add(Warn, "leftover link: %s -> %s: neither source manages it (left by the old install scripts?); "+
-			"remove it, or add what it holds to a source", config.Collapse(l[0]), config.Collapse(l[1]))
+		paths = append(paths, l[0])
 	}
+	s.Add(ui.Warn, fmt.Sprintf("%s into the repos that neither repo manages (left by the old install scripts?): %s",
+		plural(len(links), "old link points", "old links point"), ui.List(collapseAll(paths), 5)),
+		"rm "+shellPaths(paths))
 }
 
 // leftoverLinks lists links into the repos that aren't managed targets, as
@@ -425,21 +547,34 @@ func leftoverLinks(home string, repos fsx.Repos, managed map[string]bool) [][2]s
 
 var miseProblem = regexp.MustCompile(`^\d+\.\s+(.*)$`)
 
-func checkMise(r *Report) {
+func checkMise(s *ui.Section) {
 	if !run.Has("mise") {
 		return
 	}
 	out, err := short.Output("mise", "doctor")
 	if err == nil {
-		r.add(OK, "mise doctor: no problems")
+		s.OK("mise has no problems")
 		return
 	}
 	problems := miseProblems(out)
 	if len(problems) == 0 {
-		r.add(Warn, "mise doctor: failed: %v", firstLine(err.Error()))
+		s.Add(ui.Warn, "mise reports a problem", "mise doctor")
 		return
 	}
-	r.add(Warn, "mise doctor: %s", strings.Join(problems, "; "))
+	for _, p := range problems {
+		text, fix := misePlain(p)
+		s.Add(ui.Warn, text, fix)
+	}
+}
+
+// misePlain turns one of mise doctor's problems into a short line and its
+// fix.
+func misePlain(problem string) (text, fix string) {
+	if strings.Contains(problem, "not activated") {
+		return "mise isn't active in this shell", "open a new terminal (the shell config activates it)"
+	}
+	first, _, _ := strings.Cut(problem, ". ")
+	return "mise: " + strings.TrimSuffix(first, "."), "mise doctor"
 }
 
 // miseProblems pulls the numbered items out of mise doctor's "N problems
@@ -467,35 +602,35 @@ func firstLine(s string) string {
 	return l
 }
 
-func checkSSHAgent(r *Report) {
+func checkSSHAgent(s *ui.Section) {
 	sock := os.Getenv("SSH_AUTH_SOCK")
 	if sock == "" {
-		r.add(Warn, "ssh agent: SSH_AUTH_SOCK isn't set")
+		s.Add(ui.Warn, "there's no ssh agent in this shell", "open a new terminal")
 		return
 	}
 	conn, err := net.DialTimeout("unix", sock, 2*time.Second)
 	if err != nil {
-		r.add(Fail, "ssh agent: SSH_AUTH_SOCK=%s but no agent answers there", config.Collapse(sock))
+		s.Add(ui.Fail, "the ssh agent doesn't answer", "open a new terminal")
 		return
 	}
 	conn.Close()
 	if !run.Has("ssh-add") {
-		r.add(OK, "ssh agent: %s answers", config.Collapse(sock))
+		s.OK("ssh agent answers")
 		return
 	}
 	_, err = short.Output("ssh-add", "-l")
 	switch run.ExitCode(err) {
 	case -1, 0:
 		if err == nil {
-			r.add(OK, "ssh agent: %s has keys loaded", config.Collapse(sock))
+			s.OK("ssh agent answers, keys loaded")
 		} else {
-			r.add(Warn, "ssh agent: ssh-add -l failed: %v", firstLine(err.Error()))
+			s.Add(ui.Warn, "can't list the ssh agent's keys", "ssh-add -l")
 		}
 	case 1:
 		// Normal with key files in ~/.ssh: ssh reads them itself.
-		r.add(OK, "ssh agent: %s answers (no keys in it; ssh uses the key files in ~/.ssh, and dots sec ssh-add loads 1Password ones)", config.Collapse(sock))
+		s.OK("ssh agent answers, no keys in it (ssh uses the key files in ~/.ssh; dots sec ssh-add loads 1Password ones)")
 	default:
-		r.add(Fail, "ssh agent: %s doesn't answer ssh-add", config.Collapse(sock))
+		s.Add(ui.Fail, "the ssh agent answers but won't list its keys", "ssh-add -l")
 	}
 }
 
@@ -503,7 +638,7 @@ func checkSSHAgent(r *Report) {
 // $HOME, which reads every config file and follows includes. --global would
 // read only ~/.gitconfig whenever that exists, even empty, and miss
 // ~/.config/git/config.
-func checkSigning(r *Report) {
+func checkSigning(s *ui.Section) {
 	get := func(k string) string {
 		v, _ := run.Git(config.Home(), "config", "--get", k)
 		return v
@@ -511,13 +646,13 @@ func checkSigning(r *Report) {
 	format, key, sign := get("gpg.format"), get("user.signingkey"), get("commit.gpgsign")
 	switch {
 	case key == "":
-		r.add(Warn, "git signing: user.signingkey isn't set")
+		s.Add(ui.Warn, "commits aren't signed: git has no signing key", "dots apply")
 	case sign != "true":
-		r.add(Warn, "git signing: a key is set but commit.gpgsign isn't true")
+		s.Add(ui.Warn, "a signing key is set, but commits aren't signed", "dots apply")
 	case format != "ssh":
-		r.add(Warn, "git signing: gpg.format is %q, not ssh", format)
+		s.Add(ui.Warn, fmt.Sprintf("commits are signed with %s, not ssh", orDefault(format, "gpg")), "dots apply")
 	default:
-		r.add(OK, "git signing: ssh signing on")
+		s.OK("commits signed with ssh")
 	}
 }
 
@@ -526,7 +661,7 @@ func checkSigning(r *Report) {
 // last of all. ~/.gitconfig is left to tools (gs, gh, gcloud) by design, but
 // identity, signing or pull settings carried over from before dots would win
 // silently over the managed ones.
-func checkGitconfigOverrides(r *Report) {
+func checkGitconfigOverrides(s *ui.Section) {
 	home := config.Home()
 	user := filepath.Join(home, ".gitconfig")
 	if _, err := os.Stat(user); err != nil {
@@ -549,28 +684,82 @@ func checkGitconfigOverrides(r *Report) {
 		}
 	}
 	if len(over) == 0 {
-		r.add(OK, "git: ~/.gitconfig overrides no managed setting")
+		s.OK("~/.gitconfig overrides nothing dots sets")
 		return
 	}
-	r.add(Warn, "git: ~/.gitconfig sets %s, which win over the managed config (git reads ~/.gitconfig last); move what you want to keep to ~/.config/git/local.gitconfig and remove it there",
-		strings.Join(over, ", "))
+	s.Add(ui.Warn, fmt.Sprintf("~/.gitconfig sets %s, and git reads it last, so it wins over dots", strings.Join(over, ", ")),
+		"move what you want to keep to ~/.config/git/local.gitconfig, then delete it from ~/.gitconfig")
 }
 
-// checkIdentities checks each per-org identity in ~/.config/git/orgs.gitconfig
-// (the private repo writes it) the way git applies it: in a throwaway repo
-// where the includeIf condition holds, plain git config --get must give the
-// identity file's email, signing key and ssh command. Anything git loads
-// later (a [user] in ~/.gitconfig, an older include) wins over the identity,
-// and the org's repos then commit as someone else without a word.
-func checkIdentities(r *Report) {
-	home := config.Home()
-	orgs := filepath.Join(home, ".config", "git", "orgs.gitconfig")
-	if _, err := os.Stat(orgs); err != nil {
-		return
+// orgs is what ~/.config/git/orgs.gitconfig (the private repo writes it)
+// says: one identity per includeIf.
+type orgs struct {
+	path string // "" when there is no such file
+	ids  []orgIdentity
+	err  error
+}
+
+type orgIdentity struct {
+	name string // the identity file's name without .gitconfig
+	cond string // the includeIf condition
+	file string
+}
+
+func readOrgs() orgs {
+	path := filepath.Join(config.Home(), ".config", "git", "orgs.gitconfig")
+	if _, err := os.Stat(path); err != nil {
+		return orgs{}
 	}
-	out, err := short.In(home).Output("git", "config", "--file", orgs, "-z", "--get-regexp", `^includeif\.`)
+	o := orgs{path: path}
+	out, err := short.In(config.Home()).Output("git", "config", "--file", path, "-z", "--get-regexp", `^includeif\.`)
 	if err != nil && run.ExitCode(err) != 1 { // 1: no includeIf at all
-		r.add(Warn, "git identities: can't read %s: %v", config.Collapse(orgs), firstLine(err.Error()))
+		o.err = err
+		return o
+	}
+	for _, entry := range strings.Split(out, "\x00") {
+		key, value, _ := strings.Cut(entry, "\n")
+		if !strings.HasSuffix(key, ".path") || len(key) <= len("includeif..path") {
+			continue
+		}
+		file := config.Expand(value)
+		if !filepath.IsAbs(file) {
+			file = filepath.Join(filepath.Dir(path), file)
+		}
+		o.ids = append(o.ids, orgIdentity{
+			name: strings.TrimSuffix(filepath.Base(file), ".gitconfig"),
+			cond: key[len("includeif.") : len(key)-len(".path")],
+			file: file,
+		})
+	}
+	return o
+}
+
+// names lists the identities, each once, in file order.
+func (o orgs) names() []string {
+	var names []string
+	for _, id := range o.ids {
+		if !slices.Contains(names, id.name) {
+			names = append(names, id.name)
+		}
+	}
+	return names
+}
+
+// checkIdentities checks each per-org identity the way git applies it: in a
+// throwaway repo where the includeIf condition holds, plain git config --get
+// must give the identity file's email, signing key and ssh command. Anything
+// git loads later (a [user] in ~/.gitconfig, an older include) wins over the
+// identity, and the org's repos then commit as someone else without a word.
+func checkIdentities(s *ui.Section, o orgs) {
+	switch {
+	case o.path == "":
+		return
+	case o.err != nil:
+		s.Add(ui.Warn, "can't read the per-org identities in "+config.Collapse(o.path),
+			"git config --file "+shellPath(o.path)+" --list")
+		return
+	case len(o.ids) == 0:
+		s.OK("no per-org identities in %s", config.Collapse(o.path))
 		return
 	}
 	// the GitHub signing keys, fetched once, on first need
@@ -583,77 +772,122 @@ func checkIdentities(r *Report) {
 		}
 		return slices.ContainsFunc(ghKeys, func(k string) bool { return keyID(k) == keyID(pub) }), ghOK
 	}
-	n := 0
-	for _, entry := range strings.Split(out, "\x00") {
-		key, value, _ := strings.Cut(entry, "\n")
-		if !strings.HasSuffix(key, ".path") || len(key) <= len("includeif..path") {
-			continue
+	// one identity file may serve several conditions
+	var files []string
+	conds := map[string][]string{}
+	name := map[string]string{}
+	for _, id := range o.ids {
+		if _, ok := conds[id.file]; !ok {
+			files = append(files, id.file)
 		}
-		n++
-		cond := key[len("includeif.") : len(key)-len(".path")]
-		file := config.Expand(value)
-		if !filepath.IsAbs(file) {
-			file = filepath.Join(filepath.Dir(orgs), file)
-		}
-		checkIdentity(r, strings.TrimSuffix(filepath.Base(file), ".gitconfig"), cond, file, registered)
+		conds[id.file] = append(conds[id.file], id.cond)
+		name[id.file] = id.name
 	}
-	if n == 0 {
-		r.add(OK, "git identities: %s has no per-org identities", config.Collapse(orgs))
+	for _, f := range files {
+		checkIdentity(s, name[f], f, conds[f], registered)
 	}
 }
 
 // identityKeys are the settings an identity sets and a repo must end up with.
 var identityKeys = []string{"user.email", "user.signingkey", "core.sshCommand"}
 
-func checkIdentity(r *Report, id, cond, file string, registered func(pub string) (bool, bool)) {
-	label := fmt.Sprintf("git identity %s (%s)", id, cond)
+// checkIdentity checks one identity file under each of its conditions. A
+// condition that checks out is one ok line (shown with -v); a problem is one
+// line however many conditions share it.
+func checkIdentity(s *ui.Section, id, file string, conds []string, registered func(pub string) (bool, bool)) {
 	if _, err := os.Stat(file); err != nil {
-		r.add(Warn, "%s: %s doesn't exist", label, config.Collapse(file))
+		s.Add(ui.Warn, fmt.Sprintf("the %s identity's file %s is missing", id, config.Collapse(file)), "dots apply")
 		return
 	}
 	want := gitValues(config.Home(), "--file", file, "--includes")
-	dir, done, skip, err := conditionRepo(cond)
-	switch {
-	case err != nil:
-		r.add(Warn, "%s: can't make a repo to check it in: %v", label, firstLine(err.Error()))
-		return
-	case skip != "":
-		r.add(OK, "%s: %s", label, skip)
-		return
-	}
-	got := gitValues(dir)
-	done()
-
 	email, key, ssh := want["user.email"], want["user.signingkey"], want["core.sshCommand"]
-	var problems []string
-	switch {
-	case email == "":
-		problems = append(problems, config.Collapse(file)+" sets no user.email")
-	case got["user.email"] != email:
-		problems = append(problems, fmt.Sprintf("commits use %s, not %s: something git loads later wins (git config --show-origin --get-all user.email inside such a repo shows what)",
-			orDefault(got["user.email"], "no email"), email))
+
+	type problem struct {
+		text, fix string
+		where     []string // the conditions it shows under; none for the file itself
 	}
-	if got["user.signingkey"] != key {
-		problems = append(problems, fmt.Sprintf("user.signingkey is %s, not %s", showKey(got["user.signingkey"]), showKey(key)))
+	var problems []*problem
+	note := func(cond, text, fix string) {
+		i := slices.IndexFunc(problems, func(p *problem) bool { return p.text == text })
+		if i < 0 {
+			problems = append(problems, &problem{text: text, fix: fix})
+			i = len(problems) - 1
+		}
+		if cond != "" {
+			problems[i].where = append(problems[i].where, cond)
+		}
 	}
-	if got["core.sshCommand"] != ssh {
-		problems = append(problems, fmt.Sprintf("core.sshCommand is %q, not %q", got["core.sshCommand"], ssh))
+	showOrigin := func(k string) string {
+		return "git config --show-origin --get-all " + k + " (inside one of its repos) shows what sets it"
+	}
+
+	if email == "" {
+		note("", config.Collapse(file)+" sets no email", "")
 	}
 	if strings.HasPrefix(key, "~/") || filepath.IsAbs(key) {
 		path := config.Expand(key)
 		if _, err := os.Stat(path); err != nil {
-			problems = append(problems, fmt.Sprintf("signing key %s doesn't exist", config.Collapse(path)))
+			note("", "its signing key "+config.Collapse(path)+" doesn't exist", "")
 		} else if pubPath, pub := publicKey(path); pub != "" {
 			if yes, known := registered(pub); known && !yes {
-				problems = append(problems, fmt.Sprintf("%s not registered on GitHub as a signing key: gh ssh-key add %s --type signing", config.Collapse(pubPath), config.Collapse(pubPath)))
+				note("", "its signing key isn't on GitHub, so its commits show as unverified",
+					"gh ssh-key add "+shellPath(pubPath)+" --type signing")
 			}
 		}
 	}
-	if len(problems) > 0 {
-		r.add(Warn, "%s: %s", label, strings.Join(problems, "; "))
-		return
+	checked := 0
+	for _, cond := range conds {
+		dir, done, skip, err := conditionRepo(cond)
+		if skip != "" {
+			s.Add(ui.Info, fmt.Sprintf("%s %s: skipped, %s", id, showCond(cond), skip))
+			continue
+		}
+		checked++
+		if err != nil {
+			note(cond, "can't make a repo to check it in", "")
+			continue
+		}
+		got := gitValues(dir)
+		done()
+		if email != "" && got["user.email"] != email {
+			note(cond, fmt.Sprintf("commits use %s, not %s", orDefault(got["user.email"], "no email"), email), showOrigin("user.email"))
+		}
+		if got["user.signingkey"] != key {
+			note(cond, fmt.Sprintf("commits are signed with %s, not %s", showKey(got["user.signingkey"]), showKey(key)), showOrigin("user.signingkey"))
+		}
+		if got["core.sshCommand"] != ssh {
+			note(cond, fmt.Sprintf("git runs ssh as %q, not %q", got["core.sshCommand"], ssh), showOrigin("core.sshCommand"))
+		}
+		if !slices.ContainsFunc(problems, func(p *problem) bool { return slices.Contains(p.where, cond) }) {
+			s.OK("%s: %s %s", id, orDefault(email, "no email"), showCond(cond))
+		}
 	}
-	r.add(OK, "%s: %s, signing key %s", label, email, showKey(key))
+	for _, p := range problems {
+		text := "the " + id + " identity: " + p.text
+		if len(p.where) > 0 && len(p.where) < checked {
+			var where []string
+			for _, c := range p.where {
+				where = append(where, showCond(c))
+			}
+			text += " (" + ui.List(where, 3) + ")"
+		}
+		var fixes []string
+		if p.fix != "" {
+			fixes = []string{p.fix}
+		}
+		s.Add(ui.Warn, text, fixes...)
+	}
+}
+
+// showCond says where an includeIf condition applies, for a report line.
+func showCond(cond string) string {
+	switch {
+	case strings.HasPrefix(cond, "gitdir:"):
+		return "in " + strings.TrimPrefix(cond, "gitdir:")
+	case strings.HasPrefix(cond, "hasconfig:remote.*.url:"):
+		return "for remotes " + strings.TrimPrefix(cond, "hasconfig:remote.*.url:")
+	}
+	return "when " + cond
 }
 
 // conditionRepo makes a throwaway repo where the includeIf condition holds
@@ -667,13 +901,13 @@ func conditionRepo(cond string) (dir string, done func(), skip string, err error
 		pat := strings.TrimPrefix(cond, "gitdir:")
 		if !strings.HasSuffix(pat, "/") || strings.ContainsAny(pat, "*?[") ||
 			!(strings.HasPrefix(pat, "~/") || filepath.IsAbs(pat)) {
-			return "", nil, "skipped, can only check a gitdir:<folder>/ condition", nil
+			return "", nil, "can only check a gitdir:<folder>/ condition", nil
 		}
 		// git matches gitdir against the repo's real path, so a repo made
 		// through a symlinked folder must be made at the real one.
 		parent, err = filepath.EvalSymlinks(config.Expand(pat))
 		if errors.Is(err, fs.ErrNotExist) {
-			return "", nil, "no " + config.Collapse(strings.TrimSuffix(config.Expand(pat), "/")) + " here", nil
+			return "", nil, "the folder isn't on this machine", nil
 		}
 		if err != nil {
 			return "", nil, "", err
@@ -683,7 +917,7 @@ func conditionRepo(cond string) (dir string, done func(), skip string, err error
 		url = strings.ReplaceAll(strings.ReplaceAll(pat, "**", "dots-doctor/check"), "*", "x")
 		parent = os.TempDir()
 	default:
-		return "", nil, "skipped, can't check this kind of condition", nil
+		return "", nil, "can't check this kind of condition", nil
 	}
 	dir, err = os.MkdirTemp(parent, ".dots-doctor-")
 	if err != nil {
@@ -716,7 +950,7 @@ func gitValues(dir string, args ...string) map[string]string {
 func showKey(key string) string {
 	switch {
 	case key == "":
-		return "default"
+		return "no key"
 	case strings.HasPrefix(key, "~/") || filepath.IsAbs(key):
 		return config.Collapse(config.Expand(key))
 	}
@@ -780,19 +1014,47 @@ func gitKeys(dir string, args ...string) []string {
 	return strings.Split(out, "\n")
 }
 
-func checkOp(r *Report) {
-	if !run.Has("op") {
-		return
+// opStatus is where the 1Password CLI stands. Not being signed in is fine:
+// nothing needs 1Password until dots sec reads a secret, and it signs in then.
+type opStatus int
+
+const (
+	opMissing opStatus = iota
+	opSignedOut
+	opSignedIn
+)
+
+func (o opStatus) String() string {
+	switch o {
+	case opSignedIn:
+		return "1Password signed in"
+	case opSignedOut:
+		if runtime.GOOS == "darwin" {
+			return "1Password ready (Touch ID on first use)"
+		}
+		return "1Password ready (signs in on first use)"
 	}
-	if _, err := short.Output("op", "whoami"); err != nil {
-		// Not a problem: nothing needs 1Password until dots sec reads a secret.
-		r.add(OK, "1Password: op isn't signed in now (dots sec signs in when it needs a secret)")
-		return
-	}
-	r.add(OK, "1Password: op is signed in")
+	return "no 1Password CLI"
 }
 
-func checkCorpLinks(cfg config.Config, r *Report) {
+func opState() opStatus {
+	if !run.Has("op") {
+		return opMissing
+	}
+	if _, err := short.Output("op", "whoami"); err != nil {
+		return opSignedOut
+	}
+	return opSignedIn
+}
+
+// checkOp reports 1Password; a missing op is reported with the tools.
+func checkOp(s *ui.Section, o opStatus) {
+	if o != opMissing {
+		s.OK("%s", o)
+	}
+}
+
+func checkCorpLinks(s *ui.Section, cfg config.Config) {
 	repos := fsx.NewRepos(cfg.RepoDirs()...)
 	var missing []string
 	for _, l := range apply.CorpLinks(cfg.PublicDir) {
@@ -801,8 +1063,9 @@ func checkCorpLinks(cfg config.Config, r *Report) {
 		}
 	}
 	if len(missing) == 0 {
-		r.add(OK, "corp links: all in place")
+		s.OK("corp links in place")
 		return
 	}
-	r.add(Warn, "corp links: not in place: %s (dots apply)", list(missing, 5))
+	s.Add(ui.Warn, fmt.Sprintf("%s in place: %s", plural(len(missing), "corp link isn't", "corp links aren't"), ui.List(missing, 5)),
+		"dots apply")
 }

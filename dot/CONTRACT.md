@@ -213,7 +213,8 @@ throwaway repo where the condition holds (inside the `gitdir:` folder, or with
 a remote matching `hasconfig:remote.*.url:`), removes it after, and warns when
 the email, signing key or `core.sshCommand` git uses there differ from the
 identity file's, as when a `[user]` in `~/.gitconfig` (read last) wins. A
-folder missing on the machine is reported, not created.
+problem several conditions share is one line. A folder missing on the machine
+is skipped, not created.
 
 ## Commands and flags
 
@@ -226,7 +227,8 @@ folder missing on the machine is reported, not created.
 | `dots add <path>` | `--public`, `--private` (skip the question), `--dry-run` |
 | `dots adopt <path>...` | `--dry-run` (take over a skipped git or ssh config, keeping its contents; see Safe apply) |
 | `dots check` | `--staged` (default in hooks), `--range A..B` (CI), `--all` (whole tree), `--repo public\|private` |
-| `dots status`, `dots unmanaged`, `dots doctor` | |
+| `dots status`, `dots unmanaged` | |
+| `dots doctor` | `-v` (print every check, not just the problems) |
 | `dots behind` | `--quiet` (prints one line only when behind; never touches the network) |
 | `dots fetch` | `--background` (detach; also writes the fetch stamp) |
 | `dots sec ...` | see Secrets |
