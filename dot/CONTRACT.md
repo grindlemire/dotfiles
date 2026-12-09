@@ -428,9 +428,9 @@ differences are handled at run time.
   parse; outside `home/`, files sit only in allowed top-level folders
   (public: `dot`, `skills`, `writing`, `scripts`, `hooks`, `docs`, `.github`,
   `completions`, `test`, `vscode`, `zed`, `ghostty/config`,
-  `claude/statusline.sh`, plus top-level `AGENTS.md`, `README.md`,
+  `claude/statusline.sh`, plus top-level `AGENTS.md`, `CLAUDE.md`, `README.md`,
   `.chezmoiroot`, `.gitignore`, `.goreleaser.yaml`; private: `profiles`,
-  `docs`, plus `denylist`, `repos.conf`, `dot.toml`, `AGENTS.md`, `README.md`,
+  `docs`, plus `denylist`, `repos.conf`, `dot.toml`, `AGENTS.md`, `CLAUDE.md`, `README.md`,
   `.chezmoiroot` and the paths its `dot.toml` allows); no target is managed by
   both sources.
   - The private repo's other paths are listed in its own `dot.toml`, so

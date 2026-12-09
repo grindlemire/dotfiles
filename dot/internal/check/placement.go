@@ -22,11 +22,11 @@ var (
 	publicAllowed = []string{
 		SourceRoot, "dot", "skills", "writing", "scripts", "hooks", "docs", ".github",
 		"completions", "test", "vscode", "zed", "ghostty/config", "claude/statusline.sh",
-		"AGENTS.md", "README.md", ".chezmoiroot", ".gitignore", ".goreleaser.yaml",
+		"AGENTS.md", "CLAUDE.md", "README.md", ".chezmoiroot", ".gitignore", ".goreleaser.yaml",
 	}
 	privateAllowed = []string{
 		SourceRoot, "profiles", "docs",
-		"denylist", "repos.conf", "dot.toml", "AGENTS.md", "README.md", ".chezmoiroot",
+		"denylist", "repos.conf", "dot.toml", "AGENTS.md", "CLAUDE.md", "README.md", ".chezmoiroot",
 		// anything else is listed in the private repo's
 		// dot.toml ([check] allow), so this public program never names it
 	}
