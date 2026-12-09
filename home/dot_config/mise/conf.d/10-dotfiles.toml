@@ -83,6 +83,7 @@ bun = "1"
 "npm:vercel" = "latest"
 "npm:@posthog/cli" = "latest"
 "npm:@tigrisdata/cli" = "latest"
+"npm:upstash" = "latest"
 
 # AI coding CLIs
 "aqua:openai/codex" = "latest"
