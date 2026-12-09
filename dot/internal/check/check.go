@@ -129,7 +129,7 @@ func DetectRepo(cfg config.Config, dir, want string) (name, root string, err err
 		return want, resolve(cfg.PrivateDir), nil
 	}
 	if topErr != nil {
-		return "", "", fmt.Errorf("not in a git repo: %v", topErr)
+		return "", "", fmt.Errorf("run it inside one of the dotfiles repos, or name one with --repo public or --repo private")
 	}
 	pub, priv := resolve(cfg.PublicDir), resolve(cfg.PrivateDir)
 	switch top {

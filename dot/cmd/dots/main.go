@@ -107,8 +107,7 @@ func run(args []string) int {
 	}
 	cmd, ok := commands[args[0]]
 	if !ok {
-		fmt.Fprintf(os.Stderr, "dots: unknown command %q\n\n", args[0])
-		usage()
+		fmt.Fprintf(os.Stderr, "dots: there's no %q command (dots --help lists them)\n", args[0])
 		return 2
 	}
 	return cmd.run(args[1:])

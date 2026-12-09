@@ -12,7 +12,9 @@ func TestStepName(t *testing.T) {
 		"/h/40-claude.sh":          "Claude",
 		"/h/45-skills-disabled.sh": "skills",
 		"/h/setup.sh":              "setup",
-		"/h/x-y.sh":                "x-y",
+		"/h/x-y.sh":                "x y",
+		"/h/30-macos.sh":           "macOS settings",
+		"/h/70-identities.sh":      "git keys",
 	} {
 		if got := StepName(target); got != want {
 			t.Errorf("StepName(%s) = %q, want %q", target, got, want)

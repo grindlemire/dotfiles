@@ -361,10 +361,10 @@ func (a *app) status() int {
 		p.Detail("%v", err)
 		code = 1
 	} else if err := sec.NewRelayClient(addr).Health(ctx); err != nil {
-		p.Warn("not running")
-		p.Fix("dots relay install")
+		// Only other machines need it, and only once secrets are in 1Password.
+		p.Info("not running (only your other machines need it)")
+		p.Detail("start it: dots relay install")
 		fixed = true
-		code = 1
 	} else {
 		p.OK("running at %s, for %s", addr, self.Login)
 	}

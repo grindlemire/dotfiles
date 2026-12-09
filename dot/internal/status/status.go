@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"path/filepath"
 	"strings"
 
 	"github.com/grindlemire/dotfiles/dot/internal/apply"
@@ -122,7 +121,7 @@ func printPlan(p *ui.Printer, plan *apply.Plan) {
 	var files, steps []string
 	for _, s := range plan.Steps {
 		if s.Kind == apply.KindScript {
-			steps = append(steps, stepName(s.Target))
+			steps = append(steps, apply.StepName(s.Target))
 		} else {
 			files = append(files, config.Collapse(s.Target))
 		}
@@ -166,27 +165,6 @@ func printSkip(p *ui.Printer, plan *apply.Plan, target string) {
 		p.Fix("dots apply --force %s", t)
 		p.Detail("that replaces it; to keep it, move it aside first")
 	}
-}
-
-// stepName turns a setup script's target (~/40-claude.sh) into what it sets
-// up (Claude).
-func stepName(target string) string {
-	n := strings.TrimSuffix(filepath.Base(target), filepath.Ext(target))
-	n = strings.TrimLeft(n, "0123456789")
-	n = strings.TrimPrefix(n, "-")
-	if friendly, ok := stepNames[n]; ok {
-		return friendly
-	}
-	return strings.ReplaceAll(n, "-", " ")
-}
-
-// stepNames are the public repo's setup scripts by what they set up.
-var stepNames = map[string]string{
-	"packages":        "packages",
-	"mise":            "tools",
-	"macos":           "macOS settings",
-	"claude":          "Claude",
-	"skills-disabled": "skills",
 }
 
 // printCorp reports corp links that aren't in place.

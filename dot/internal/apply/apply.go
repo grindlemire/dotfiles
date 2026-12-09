@@ -369,7 +369,7 @@ func RunScripts(p *ui.Printer, applied []Applied, dryRun bool) (failed []string)
 }
 
 // stepNames are friendlier names for some setup scripts.
-var stepNames = map[string]string{"mise": "tools", "macos": "macOS", "claude": "Claude", "skills-disabled": "skills"}
+var stepNames = map[string]string{"mise": "tools", "macos": "macOS settings", "claude": "Claude", "skills-disabled": "skills", "identities": "git keys"}
 
 // StepName is a setup script's name for people: ~/20-mise.sh is "tools",
 // ~/10-packages.sh "packages".
@@ -381,7 +381,7 @@ func StepName(target string) string {
 	if s, ok := stepNames[n]; ok {
 		return s
 	}
-	return n
+	return strings.ReplaceAll(n, "-", " ")
 }
 
 // IsShellFile reports whether target is a zsh startup file or one of the
