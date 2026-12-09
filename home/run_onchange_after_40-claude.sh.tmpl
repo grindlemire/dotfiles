@@ -27,8 +27,8 @@ ask() {
     return 1
   fi
   local reply
-  read -r -p "$1 [y/N] " reply
-  [[ $reply == [yY]* ]] && return 0
+  read -r -p "$1 [Y/n] " reply
+  [[ -z $reply || $reply == [yY]* ]] && return 0
   echo "claude: skipped; to add them later, run the commands listed above"
   return 1
 }

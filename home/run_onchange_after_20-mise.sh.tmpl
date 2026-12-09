@@ -34,8 +34,8 @@ ask() {
     return 1
   fi
   local reply
-  read -r -p "$1 [y/N] " reply
-  [[ $reply == [yY]* ]] && return 0
+  read -r -p "$1 [Y/n] " reply
+  [[ -z $reply || $reply == [yY]* ]] && return 0
   echo "mise: skipped; to install them later, run: $later"
   return 1
 }

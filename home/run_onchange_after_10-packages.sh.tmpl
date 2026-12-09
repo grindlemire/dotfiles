@@ -39,8 +39,8 @@ ask() {
     return 1
   fi
   local reply
-  read -r -p "$1 [y/N] " reply
-  [[ $reply == [yY]* ]]
+  read -r -p "$1 [Y/n] " reply
+  [[ -z $reply || $reply == [yY]* ]]
 }
 
 {{ if eq .chezmoi.os "darwin" -}}
