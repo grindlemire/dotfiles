@@ -33,6 +33,7 @@ versions), `dots doctor` (what's broken or behind).
 | `home/` | chezmoi source, mirroring `$HOME` |
 | `home/dot_config/zsh/` | shell config by topic (aliases, git and worktree helpers, prompt, ...) |
 | `home/dot_config/mise/conf.d/10-dotfiles.toml` | every dev tool every machine gets |
+| `home/dot_config/mise/conf.d/15-linux.toml` | tools only Linux machines get |
 | `home/dot_config/mise/conf.d/20-extras.toml` | tools only machines that answered yes to "extras" get |
 | `home/.chezmoidata/` | system packages, Claude plugins and MCP servers |
 | `skills/` | Claude Code and Codex skills, linked into `~/.claude/skills` and `~/.agents/skills` |

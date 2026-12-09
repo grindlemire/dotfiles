@@ -7,6 +7,11 @@
 Library
 {{- end }}
 
+{{- if ne .chezmoi.os "linux" }}
+# Linux only
+.config/mise/conf.d/15-linux.toml
+{{- end }}
+
 {{- if not .gui }}
 # desktop only
 .config/ghostty

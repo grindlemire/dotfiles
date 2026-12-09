@@ -25,6 +25,7 @@ go = "1.27"
 rust = "stable"
 python = "3.12"
 bun = "1"
+"aqua:pnpm/pnpm" = "latest"
 
 # Python tooling (uv also runs the pipx: tools below)
 "aqua:astral-sh/uv" = "latest"
@@ -52,10 +53,7 @@ bun = "1"
 "aqua:jedisct1/minisign" = "latest"
 "aqua:FiloSottile/mkcert" = "latest"
 "npm:@bitwarden/cli" = "latest"
-# 1Password's op: on macOS it comes from the 1password-cli cask, which the
-# desktop app's Touch ID unlock expects. (aqua's entry can't list versions,
-# so this uses the registry default.)
-"1password" = { version = "latest", os = ["linux"] }
+# 1Password's op: Linux only, in 15-linux.toml.
 
 # Go development
 "aqua:golangci/golangci-lint" = "latest"

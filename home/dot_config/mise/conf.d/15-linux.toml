@@ -1,0 +1,9 @@
+# Tools only Linux machines get (.chezmoiignore leaves this file off macOS).
+# A tool's os = [...] filter isn't enough: mise still looks up its versions
+# on every machine, so the Mac would go to the network for it on every run.
+
+[tools]
+# 1Password's op. On macOS it comes from the 1password-cli cask, which the
+# desktop app's Touch ID unlock expects. (aqua's entry can't list versions,
+# so this uses the registry default.)
+"1password" = "latest"
