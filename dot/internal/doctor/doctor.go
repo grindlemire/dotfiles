@@ -561,10 +561,40 @@ func checkMise(s *ui.Section) {
 		s.Add(ui.Warn, "mise reports a problem", "mise doctor")
 		return
 	}
+	var missing []string
 	for _, p := range problems {
+		if m := miseMissing.FindStringSubmatch(p); m != nil {
+			missing = append(missing, toolName(m[1]))
+			continue
+		}
 		text, fix := misePlain(p)
 		s.Add(ui.Warn, text, fix)
 	}
+	switch len(missing) {
+	case 0:
+	case 1:
+		s.Add(ui.Warn, missing[0]+" isn't installed", "dots apply")
+	default:
+		s.Add(ui.Warn, fmt.Sprintf("%d tools aren't installed: %s", len(missing), ui.List(missing, 6)), "dots apply")
+	}
+}
+
+// miseMissing matches mise doctor's "tool npm:cf@0.15.0 is not installed".
+var miseMissing = regexp.MustCompile(`tool (\S+) is not installed`)
+
+// toolName is a mise tool spec for people: npm:cf@0.15.0 is "cf",
+// aqua:jqlang/jq@latest "jq".
+func toolName(spec string) string {
+	if i := strings.LastIndexByte(spec, '@'); i > 0 {
+		spec = spec[:i]
+	}
+	if i := strings.IndexByte(spec, ':'); i >= 0 {
+		spec = spec[i+1:]
+	}
+	if i := strings.LastIndexByte(spec, '/'); i >= 0 {
+		spec = spec[i+1:]
+	}
+	return spec
 }
 
 // misePlain turns one of mise doctor's problems into a short line and its

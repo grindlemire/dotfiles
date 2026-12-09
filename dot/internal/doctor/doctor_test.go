@@ -360,3 +360,13 @@ func TestIdentitiesNone(t *testing.T) {
 		t.Errorf("no includeIf: %q", got)
 	}
 }
+
+func TestMiseMissingIsOneLine(t *testing.T) {
+	for spec, want := range map[string]string{
+		"npm:cf@0.15.0": "cf", "aqua:jqlang/jq@latest": "jq", "node@22": "node", "npm:@upstash/cli@1": "cli",
+	} {
+		if got := toolName(spec); got != want {
+			t.Errorf("toolName(%q) = %q, want %q", spec, got, want)
+		}
+	}
+}
