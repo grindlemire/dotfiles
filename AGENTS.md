@@ -55,6 +55,33 @@ deletes or moves a file it didn't create unless the user passes `--force`.
 Running setup on a half-set-up machine must be safe. Scripts check first and
 add only what's missing.
 
+## Output
+
+Everything `dots` and the setup scripts print follows one style (Go:
+`dot/internal/ui`; scripts: `home/.chezmoitemplates/ui.sh`, and its copy in
+the private repo):
+
+```
+  Setup     ✓ config, tools, both repos clean and up to date
+  Tools     ! gh isn't installed
+              fix: dots apply
+
+  1 to look at, everything else ok
+```
+
+- A short label, then one mark per line: `✓` done or fine, `!` needs a look,
+  `✗` broken, `·` skipped or nothing needed, `?` a question.
+- Quiet by default: a group where everything is fine is one line; `-v`
+  prints every check.
+- A problem says what's wrong in plain words, and the line under it is
+  `fix: <the exact command>`.
+- No tool internals in the text (chezmoi, refs, exit statuses, socket
+  paths). Output from brew, mise, git and the like is shown only when the
+  step fails.
+- Questions: `[Y/n]` for installs and setup; `[y/N]` when yes replaces,
+  deletes or publishes something.
+- One summary line at the end.
+
 ## Where things go
 
 - **Shell**: `home/dot_config/zsh/NN-<topic>.zsh`, loaded in name order by
