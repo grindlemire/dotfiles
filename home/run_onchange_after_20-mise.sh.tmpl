@@ -1,13 +1,12 @@
 {{- if ne .profile "corp" -}}
 {{- $pending := joinPath (env "XDG_CACHE_HOME" | default (joinPath .chezmoi.homeDir ".cache")) "dots" "pending" "mise" -}}
 {{- $extras := dig "extras" (eq .chezmoi.os "darwin") . -}}
-{{- $tools := (include "dot_config/mise/conf.d/10-dotfiles.toml" | fromToml).tools -}}
-{{- if $extras }}{{ $tools = merge $tools (include "dot_config/mise/conf.d/20-extras.toml" | fromToml).tools }}{{ end -}}
 #!/usr/bin/env bash
-# Installs the dev tools from ~/.config/mise/conf.d/10-dotfiles.toml (and
-# 20-extras.toml on machines that answered yes to "extras") that are missing. Asks first unless DOT_YES=1; without a terminal to ask on, it says
-# so and skips.
+# Installs the dev tools from ~/.config/mise/conf.d/ that are missing,
+# naming them first. Asks unless DOT_YES=1; without a terminal to ask on, it
+# says so and skips. With nothing missing it doesn't ask.
 # Re-runs when those files change: {{ include "dot_config/mise/conf.d/10-dotfiles.toml" | sha256sum }}
+# {{ if eq .chezmoi.os "linux" }}{{ include "dot_config/mise/conf.d/15-linux.toml" | sha256sum }}{{ else }}not linux{{ end }}
 # {{ if $extras }}{{ include "dot_config/mise/conf.d/20-extras.toml" | sha256sum }}{{ else }}no extras{{ end }}
 # and after a run that skipped (the time of its marker): {{ with stat $pending }}{{ .modTime }}{{ end }}
 # DOTS_SKIP_TOOLS=1 skips the install (tests); its value, rendered here, makes
@@ -50,9 +49,18 @@ if ! command -v mise >/dev/null 2>&1; then
   exit 0
 fi
 
-ask "mise install (whichever are missing of: {{ keys $tools | sortAlpha | join " " }})?" || exit 0
 # From $HOME, so a project's mise.toml in the current folder doesn't join in.
 cd "$HOME"
+if listed=$(mise ls --missing --no-header 2>/dev/null); then
+  missing=$(awk '{print $1}' <<<"$listed" | sort -u | paste -sd ' ' -)
+  if [ -z "$missing" ]; then
+    echo "mise: every tool is installed"
+    exit 0
+  fi
+  ask "mise install the missing tools ($missing)?" || exit 0
+else
+  ask "mise install (couldn't list which tools are missing; it installs only those)?" || exit 0
+fi
 if ! mise install --yes; then
   mark_pending
   echo "mise: install failed (see above); the next dots apply tries again"
