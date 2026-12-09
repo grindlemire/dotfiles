@@ -492,7 +492,8 @@ func checkSSHAgent(r *Report) {
 			r.add(Warn, "ssh agent: ssh-add -l failed: %v", firstLine(err.Error()))
 		}
 	case 1:
-		r.add(Warn, "ssh agent: %s answers but holds no keys (dots sec ssh-add)", config.Collapse(sock))
+		// Normal with key files in ~/.ssh: ssh reads them itself.
+		r.add(OK, "ssh agent: %s answers (no keys in it; ssh uses the key files in ~/.ssh, and dots sec ssh-add loads 1Password ones)", config.Collapse(sock))
 	default:
 		r.add(Fail, "ssh agent: %s doesn't answer ssh-add", config.Collapse(sock))
 	}
@@ -784,7 +785,8 @@ func checkOp(r *Report) {
 		return
 	}
 	if _, err := short.Output("op", "whoami"); err != nil {
-		r.add(Warn, "1Password: op isn't signed in (unlock the app, or dots sec signs in when needed)")
+		// Not a problem: nothing needs 1Password until dots sec reads a secret.
+		r.add(OK, "1Password: op isn't signed in now (dots sec signs in when it needs a secret)")
 		return
 	}
 	r.add(OK, "1Password: op is signed in")
