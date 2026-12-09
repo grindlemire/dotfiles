@@ -19,6 +19,7 @@ import (
 	"github.com/grindlemire/dotfiles/dot/internal/config"
 	"github.com/grindlemire/dotfiles/dot/internal/fsx"
 	"github.com/grindlemire/dotfiles/dot/internal/run"
+	"github.com/grindlemire/dotfiles/dot/internal/ui"
 )
 
 type options struct {
@@ -30,7 +31,27 @@ type options struct {
 	publicRemote  string
 	privateRemote string
 	dryRun        bool
+	verbose       bool
 	force         bool
+
+	ui *ui.Printer // see out
+}
+
+// out is where init prints, made on first use so that tests capturing
+// os.Stdout see it.
+func (o *options) out() *ui.Printer {
+	if o.ui == nil {
+		o.ui = ui.New(os.Stdout)
+	}
+	return o.ui
+}
+
+// askLine lays a question out like the other lines: a ? in the mark column.
+// run.Confirm adds the [y/N] hint.
+func askLine(q string) string {
+	var b strings.Builder
+	ui.New(&b).Line(ui.Ask, "%s", q)
+	return strings.TrimSuffix(b.String(), "\n")
 }
 
 // optBool is a bool flag that knows whether it was given.
@@ -66,9 +87,10 @@ func parse(args []string) (*options, error) {
 	fs.StringVar(&o.publicRemote, "public-remote", "", "clone the public repo from this URL")
 	fs.StringVar(&o.privateRemote, "private-remote", "", "clone the private repo from this URL")
 	fs.BoolVar(&o.dryRun, "dry-run", false, "print what would happen and change nothing")
+	fs.BoolVar(&o.verbose, "v", false, "name every file; with --dry-run, also show each file's changes")
 	fs.BoolVar(&o.force, "force", false, "move aside a chezmoi config that belongs to another chezmoi source (to *.before-dots) instead of stopping")
 	fs.Usage = func() {
-		fmt.Fprintln(fs.Output(), "usage: dots init [user] [--profile full|corp] [--gui=true|false] [--yes] [--no-private] [--public-remote URL] [--private-remote URL] [--dry-run] [--force]")
+		fmt.Fprintln(fs.Output(), "usage: dots init [user] [--profile full|corp] [--gui=true|false] [--yes] [--no-private] [--public-remote URL] [--private-remote URL] [--dry-run] [-v] [--force]")
 		fs.PrintDefaults()
 	}
 	// The user may come before or after the flags.
@@ -107,15 +129,18 @@ func Main(args []string) int {
 		fmt.Fprintln(os.Stderr, "dots init:", err)
 		return 1
 	}
+	var res apply.Result
 	if cfg.Profile == "corp" {
-		err = initCorp(o, cfg)
+		res, err = initCorp(o, cfg)
 	} else {
-		err = initFull(o, cfg)
+		res, err = initFull(o, cfg)
 	}
 	if err != nil {
+		o.out().Summary("")
 		fmt.Fprintln(os.Stderr, "dots init:", err)
 		return 1
 	}
+	o.out().Summary(apply.Done(o.dryRun, res.ShellChanged))
 	return 0
 }
 
@@ -156,41 +181,44 @@ func githubURL(user, repo string) string {
 // errReported is returned by a step that has already printed what went wrong.
 var errReported = errors.New("reported above")
 
-func step(format string, a ...any) {
-	fmt.Printf("\n==> "+format+"\n", a...)
-}
-
-func initFull(o *options, cfg config.Config) error {
+func initFull(o *options, cfg config.Config) (apply.Result, error) {
+	p := o.out()
 	// Tools dots downloads go to ~/.local/bin; chezmoi's scripts must find
 	// them (mise in particular) before the new shell config puts it on PATH.
 	if bin := filepath.Join(config.Home(), ".local", "bin"); !onPath(bin) {
 		os.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	}
-	step("tools: git, chezmoi, mise")
+	p.Group("Basics")
 	if err := ensureTools(o, "git", "chezmoi", "mise"); err != nil {
-		return err
+		return apply.Result{}, err
+	}
+	if o.dryRun {
+		repos := []config.Repo{cfg.PublicRepo()}
+		if !o.noPrivate {
+			repos = append(repos, cfg.PrivateRepo())
+		}
+		defer tempChezmoi(p, repos)()
 	}
 	gui := guessGUI()
 	if o.gui.set {
 		gui = o.gui.val
 	}
 
-	step("config: %s", config.Collapse(config.Path()))
+	p.Group("Config")
 	if err := saveConfig(o, cfg); err != nil {
-		return err
+		return apply.Result{}, err
 	}
 
-	step("public repo: %s", config.Collapse(cfg.PublicDir))
+	p.Group("Repos")
 	if err := clonePublic(o, &cfg); err != nil {
-		return err
+		return apply.Result{}, err
 	}
-	useRepoHooks("dotfiles", cfg.PublicDir, o.dryRun)
+	useRepoHooks(p, "dotfiles", cfg.PublicDir, o.dryRun)
 
 	privateOK := false
 	if o.noPrivate {
-		step("private repo: skipped (--no-private)")
+		p.Info("dotfiles-private skipped (--no-private)")
 	} else {
-		step("private repo: %s", config.Collapse(cfg.PrivateDir))
 		privateOK = clonePrivate(o, cfg)
 	}
 
@@ -198,52 +226,65 @@ func initFull(o *options, cfg config.Config) error {
 	if privateOK {
 		repos = append(repos, cfg.PrivateRepo())
 	}
-	step("chezmoi: init and safe apply (gui=%t)", gui)
-	if o.dryRun {
-		defer tempChezmoi(repos)()
-	}
 	// Files first for every source (offering dots adopt for each), then the
 	// scripts: a script may read either source's files, as mise install
 	// reads the private mise conf.d.
-	failed := false
-	var applied []apply.Applied
-	for _, repo := range repos {
-		a, err := chezmoiInitApply(o, cfg, repo, gui)
-		if a.Plan != nil {
-			applied = append(applied, a)
-		}
-		if err != nil {
-			if err != errReported {
-				fmt.Printf("%s: %v\n", repo.Name, err)
-				fmt.Printf("%s: nothing applied, so dots adopt isn't offered either; fix the error and run dots init again\n", repo.Name)
-			}
-			failed = true
-		}
-	}
-	for _, a := range applied {
-		if err := a.RunScripts(o.dryRun, os.Stdout); err != nil {
-			fmt.Printf("%s: %v\n", a.C.Repo.Name, err)
-			failed = true
-		}
+	files, failed := applySources(o, cfg, repos, gui)
+	if len(apply.RunScripts(p, files.Applied, o.dryRun)) > 0 {
+		failed = true
 	}
 
-	step("logins")
-	printLogins()
+	printLogins(p)
+	res := apply.Result{ShellChanged: files.ShellChanged()}
 	if failed {
-		return fmt.Errorf("finished with errors (see above); fix them and run dots init again")
+		return res, fmt.Errorf("finished with errors (see above); fix them and run dots init again")
 	}
-	return nil
+	return res, nil
+}
+
+// applySources runs chezmoi init and the safe apply of each source's files,
+// prints the Files group, then offers dots adopt for the files each source
+// skipped. It reports whether anything failed.
+func applySources(o *options, cfg config.Config, repos []config.Repo, gui bool) (apply.Files, bool) {
+	p := o.out()
+	files := apply.Files{DryRun: o.dryRun, Verbose: o.verbose}
+	var broken []apply.Chezmoi // ApplyFiles failed: adopt isn't offered
+	for _, repo := range repos {
+		a, done, err := chezmoiInitApply(o, cfg, repo, gui, &files)
+		defer done()
+		switch {
+		case err != nil:
+			files.Fail(repo.Name, err)
+			if a.C.Repo.Name != "" {
+				broken = append(broken, a.C)
+			}
+		case a.Plan != nil:
+			files.Applied = append(files.Applied, a)
+		}
+	}
+	files.Print(p)
+	reposSet := fsx.NewRepos(cfg.RepoDirs()...)
+	failed := len(files.Failed) > 0
+	for _, a := range files.Applied {
+		if offerAdopt(o, a.C, reposSet) != nil {
+			failed = true
+		}
+	}
+	for _, c := range broken {
+		adoptSkipped(p, c, reposSet, "applying its files failed")
+	}
+	return files, failed
 }
 
 func saveConfig(o *options, cfg config.Config) error {
 	if o.dryRun {
-		fmt.Printf("would write %s (user %s, profile %s)\n", config.Collapse(config.Path()), cfg.User, cfg.Profile)
+		o.out().Info("would write %s (user %s, profile %s)", config.Collapse(config.Path()), cfg.User, cfg.Profile)
 		return nil
 	}
 	if err := config.Save(cfg); err != nil {
 		return err
 	}
-	fmt.Printf("wrote %s\n", config.Collapse(config.Path()))
+	o.out().OK("wrote %s (user %s, profile %s)", config.Collapse(config.Path()), cfg.User, cfg.Profile)
 	return nil
 }
 
@@ -263,26 +304,29 @@ func guessGUI() bool {
 }
 
 // chezmoiInitApply runs chezmoi init for the source (generating its config
-// from .chezmoi.toml.tmpl, keeping answers already given), applies its files
-// safely and offers dots adopt for the files it skipped. The caller runs the
-// scripts of every source afterwards, through the returned Applied (its Plan
-// is nil when there is nothing to run). Under --dry-run chezmoi init writes
-// to a copy of the config and state in a temporary folder, so the plan can be
-// shown and nothing changes.
-func chezmoiInitApply(o *options, cfg config.Config, repo config.Repo, gui bool) (apply.Applied, error) {
+// from .chezmoi.toml.tmpl, keeping answers already given) and applies its
+// files safely. The caller prints them, offers dots adopt for the files it
+// skipped and runs the scripts of every source afterwards, through the
+// returned Applied (its Plan is nil when there is nothing to show; its C is
+// set when ApplyFiles failed, so adopt can say why it isn't offered). A note
+// for the Files group goes to files. Under --dry-run chezmoi init writes to
+// a copy of the config and state in a temporary folder, so the plan can be
+// shown and nothing changes; done removes it, once the plan has been used.
+func chezmoiInitApply(o *options, cfg config.Config, repo config.Repo, gui bool, files *apply.Files) (_ apply.Applied, done func(), _ error) {
+	none, done := apply.Applied{}, func() {}
 	if !run.IsRepo(repo.Dir) {
 		if o.dryRun {
-			fmt.Printf("%s: not cloned yet; can't show the plan\n", repo.Name)
-			return apply.Applied{}, nil
+			files.Notes = append(files.Notes, repo.Name+" isn't cloned yet, so there is no plan to show for it")
+			return none, done, nil
 		}
-		return apply.Applied{}, fmt.Errorf("not cloned at %s", config.Collapse(repo.Dir))
+		return none, done, fmt.Errorf("not cloned at %s", config.Collapse(repo.Dir))
 	}
 	if !run.Has("chezmoi") {
 		if o.dryRun {
-			fmt.Printf("%s: can't show the plan without chezmoi; installing chezmoi is the first change, and a dry run after that shows the rest\n", repo.Name)
-			return apply.Applied{}, nil
+			files.Notes = append(files.Notes, "can't show the plan for "+repo.Name+" without chezmoi; installing chezmoi is the first change, and a dry run after that shows the rest")
+			return none, done, nil
 		}
-		return apply.Applied{}, fmt.Errorf("chezmoi isn't installed")
+		return none, done, fmt.Errorf("chezmoi isn't installed")
 	}
 	// The public source shares chezmoi's default config and state: never
 	// take them over from another chezmoi setup without --force.
@@ -290,10 +334,11 @@ func chezmoiInitApply(o *options, cfg config.Config, repo config.Repo, gui bool)
 	if !repo.Private {
 		if err := apply.CheckPublicChezmoi(cfg); err != nil {
 			if !o.force {
-				return apply.Applied{}, err
+				return none, done, err
 			}
-			if err := apply.MovePublicChezmoiAside(o.dryRun, os.Stdout); err != nil {
-				return apply.Applied{}, err
+			o.out().Group("Config")
+			if err := apply.MovePublicChezmoiAside(o.dryRun, o.out()); err != nil {
+				return none, done, err
 			}
 			movedAside = true
 		}
@@ -301,31 +346,28 @@ func chezmoiInitApply(o *options, cfg config.Config, repo config.Repo, gui bool)
 	if o.dryRun {
 		tmp, err := os.MkdirTemp("", "dots-init-")
 		if err != nil {
-			return apply.Applied{}, err
+			return none, done, err
 		}
-		defer os.RemoveAll(tmp) // made by us just now
+		done = func() { os.RemoveAll(tmp) } // made by us just now
 		if err := dryRunCopies(&repo, tmp, !movedAside); err != nil {
-			return apply.Applied{}, err
+			return none, done, err
 		}
 	}
 	c := apply.NewChezmoi(cfg, repo, o.yes)
 	c.Env = append(c.Env, "DOT_GUI="+strconv.FormatBool(gui))
 	if err := c.Stream(initArgs(o, cfg, gui, run.StdinIsTerminal())...); err != nil {
-		return apply.Applied{}, fmt.Errorf("chezmoi init: %w", err)
+		return none, done, fmt.Errorf("chezmoi init: %w", err)
 	}
 	if !repo.Private && !o.dryRun {
 		if err := apply.RecordPublicSource(cfg); err != nil {
-			return apply.Applied{}, fmt.Errorf("recording the source in %s: %w", config.Collapse(repo.ChezmoiConfig), err)
+			return none, done, fmt.Errorf("recording the source in %s: %w", config.Collapse(repo.ChezmoiConfig), err)
 		}
 	}
-	repos := fsx.NewRepos(cfg.RepoDirs()...)
-	a, err := apply.ApplyFiles(c, repos, nil, o.dryRun, os.Stdout)
+	a, err := apply.ApplyFiles(c, fsx.NewRepos(cfg.RepoDirs()...), nil, o.dryRun)
 	if err != nil {
-		fmt.Printf("%s: %v\n", repo.Name, err)
-		adoptSkipped(c, repos, "applying its files failed")
-		return apply.Applied{}, errReported
+		return apply.Applied{C: c}, done, err
 	}
-	return a, offerAdopt(o, c, repos)
+	return a, done, nil
 }
 
 // initArgs is the chezmoi init command line. chezmoi may prompt only in a
@@ -339,30 +381,32 @@ func initArgs(o *options, cfg config.Config, gui, tty bool) []string {
 	return args
 }
 
-func initCorp(o *options, cfg config.Config) error {
-	fmt.Println("corp profile: public repo only, nothing installed, no chezmoi, no private repo")
+func initCorp(o *options, cfg config.Config) (apply.Result, error) {
+	p := o.out()
+	p.Group("Profile")
+	p.Info("corp: the public repo only; nothing installed, no chezmoi, no private repo")
 	if !run.Has("git") {
-		return fmt.Errorf("git isn't installed; the corp profile installs nothing, so install git and run dots init --profile corp again")
+		return apply.Result{}, fmt.Errorf("git isn't installed; the corp profile installs nothing, so install git and run dots init --profile corp again")
 	}
-	step("public repo: %s", config.Collapse(cfg.PublicDir))
+	p.Group("Repos")
 	if err := clonePublic(o, &cfg); err != nil {
-		return err
+		return apply.Result{}, err
 	}
-	step("config: %s", config.Collapse(config.Path()))
+	p.Group("Config")
 	if err := saveConfig(o, cfg); err != nil {
-		return err
+		return apply.Result{}, err
 	}
-	step("links")
 	if o.dryRun && !run.IsRepo(cfg.PublicDir) {
-		for _, l := range []string{"~/.zshrc", "~/.config/zsh/*.zsh", "~/.config/git/config"} {
-			fmt.Println("would link", l)
-		}
-		return nil
+		p.Group("Files")
+		p.Info("would link ~/.zshrc, ~/.config/zsh/*.zsh, ~/.config/git/config")
+		return apply.Result{}, nil
 	}
-	if _, err := apply.Corp(cfg, o.dryRun, nil, os.Stdout); err != nil {
-		return err
+	res, err := apply.Corp(cfg, o.dryRun, nil, p)
+	if err != nil {
+		return res, err
 	}
-	fmt.Println("\nPut work-only shell config (aliases, hosts) in ~/.config/zsh/local.zsh: it is sourced if present and never tracked.")
-	fmt.Println("Git identity is left to this machine: dots links behaviour settings only.")
-	return nil
+	p.Group("Notes")
+	p.Info("work-only shell config (aliases, hosts) goes in ~/.config/zsh/local.zsh: it is sourced if present and never tracked")
+	p.Info("git identity is left to this machine: dots links behaviour settings only")
+	return res, nil
 }

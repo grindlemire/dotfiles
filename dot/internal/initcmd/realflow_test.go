@@ -9,6 +9,7 @@ import (
 	"github.com/grindlemire/dotfiles/dot/internal/adopt"
 	"github.com/grindlemire/dotfiles/dot/internal/config"
 	"github.com/grindlemire/dotfiles/dot/internal/run/runtest"
+	"github.com/grindlemire/dotfiles/dot/internal/ui"
 )
 
 // TestInitRealSourcesKeepGitconfigAway runs the whole dots init, Main, with
@@ -65,7 +66,7 @@ func TestInitRealSourcesKeepGitconfigAway(t *testing.T) {
 
 	out := initRun("--yes")
 	noGitconfig("--yes", out)
-	if !strings.Contains(out, "skip: ~/.gitconfig isn't written while ~/.config/git/config is skipped") {
+	if !strings.Contains(out, "· ~/.gitconfig waits for ~/.config/git/config: ") {
 		t.Errorf("--yes: no skip line for ~/.gitconfig:\n%s", out)
 	}
 	if _, err := os.Lstat(h(".config/git/private.gitconfig")); err != nil {
@@ -89,7 +90,7 @@ func TestInitRealSourcesKeepGitconfigAway(t *testing.T) {
 	cfg, _, err := config.Load()
 	runtest.Must(t, err)
 	var aout strings.Builder
-	if err := adopt.Run(cfg, []string{"~/.config/git/config"}, false, &aout); err != nil {
+	if err := adopt.Run(cfg, []string{"~/.config/git/config"}, false, ui.New(&aout)); err != nil {
 		t.Fatalf("dots adopt with an empty ~/.gitconfig: %v\n%s", err, aout.String())
 	}
 	if b, err := os.ReadFile(h(".config/git/local.gitconfig")); err != nil || string(b) != gitBefore {

@@ -20,6 +20,7 @@ import (
 
 	"github.com/grindlemire/dotfiles/dot/internal/config"
 	"github.com/grindlemire/dotfiles/dot/internal/run"
+	"github.com/grindlemire/dotfiles/dot/internal/ui"
 )
 
 // ensureTools installs whichever of names is missing: brew on macOS (when
@@ -28,6 +29,7 @@ import (
 // for chezmoi and mise, checked against the release's checksums, into
 // ~/.local/bin.
 func ensureTools(o *options, names ...string) error {
+	p := o.out()
 	var missing []string
 	for _, n := range names {
 		if !run.Has(n) {
@@ -35,6 +37,7 @@ func ensureTools(o *options, names ...string) error {
 		}
 	}
 	if len(missing) == 0 {
+		p.OK("%s installed", andList(names))
 		return nil
 	}
 	switch {
@@ -42,13 +45,24 @@ func ensureTools(o *options, names ...string) error {
 		cmd := append([]string{"brew", "install"}, missing...)
 		line := run.Format(cmd[0], cmd[1:]...)
 		if o.dryRun {
-			fmt.Println("would run:", line)
+			p.Info("would install %s: %s", andList(missing), line)
 			return nil
 		}
-		if !o.yes && !run.Confirm(fmt.Sprintf("Install %s with: %s?", strings.Join(missing, ", "), line), true) {
+		if !o.yes && !run.Confirm(askLine(fmt.Sprintf("Install %s with: %s?", andList(missing), line)), true) {
 			return notInstalled(missing)
 		}
-		return run.Runner{}.Interactive(cmd[0], cmd[1:]...)
+		// brew asks nothing: its output is shown only when it fails.
+		var out bytes.Buffer
+		if err := (run.Runner{Out: &out, Err: &out}).Stream(cmd[0], cmd[1:]...); err != nil {
+			p.Fail("couldn't install %s", andList(missing))
+			for _, l := range strings.Split(strings.TrimSpace(out.String()), "\n") {
+				p.Detail("%s", l)
+			}
+			p.Fix("%s", line)
+			return errReported
+		}
+		p.OK("installed %s with brew", andList(missing))
+		return nil
 	case isArch():
 		n := pacmanUpdates()
 		pkgs, dl, err := archPlan(missing, n)
@@ -58,7 +72,8 @@ func ensureTools(o *options, names ...string) error {
 		if len(pkgs) > 0 {
 			return systemInstall(o, "pacman", []string{"-S", "--needed", "--noconfirm"}, pkgs)
 		}
-		fmt.Printf("pacman: %d updates pending; installing on top of them would be a partial upgrade, so %s come from their releases instead (run 'sudo pacman -Syu' to update)\n", n, strings.Join(dl, ", "))
+		p.Info("%d system updates are pending, and installing on top of them would be a partial upgrade, so %s come from their releases instead", n, andList(dl))
+		p.Detail("sudo pacman -Syu installs the updates")
 		missing = dl
 	}
 	var rest []string
@@ -82,14 +97,22 @@ func ensureTools(o *options, names ...string) error {
 	}
 	for _, n := range rest {
 		if o.dryRun {
-			fmt.Printf("would download %s's latest release into ~/.local/bin (checksum verified)\n", n)
+			p.Info("would download %s's latest release into ~/.local/bin (checksum verified)", n)
 			continue
 		}
-		if err := downloadRelease(n); err != nil {
+		if err := downloadRelease(p, n); err != nil {
 			return fmt.Errorf("installing %s: %w", n, err)
 		}
 	}
 	return nil
+}
+
+// andList joins names as "a, b and c".
+func andList(names []string) string {
+	if len(names) < 2 {
+		return strings.Join(names, "")
+	}
+	return strings.Join(names[:len(names)-1], ", ") + " and " + names[len(names)-1]
 }
 
 // systemInstall runs a package manager through sudo (unless root), asking
@@ -104,10 +127,10 @@ func systemInstall(o *options, pm string, args, pkgs []string) error {
 	}
 	line := run.Format(cmd[0], cmd[1:]...)
 	if o.dryRun {
-		fmt.Println("would run:", line)
+		o.out().Info("would install %s: %s", andList(pkgs), line)
 		return nil
 	}
-	if !o.yes && !run.Confirm(fmt.Sprintf("Install %s with: %s?", strings.Join(pkgs, ", "), line), true) {
+	if !o.yes && !run.Confirm(askLine(fmt.Sprintf("Install %s with: %s?", andList(pkgs), line)), true) {
 		return notInstalled(pkgs)
 	}
 	if pm == "apt-get" {
@@ -117,7 +140,12 @@ func systemInstall(o *options, pm string, args, pkgs []string) error {
 		}
 		_ = run.Runner{}.Interactive(update[0], update[1:]...)
 	}
-	return run.Runner{}.Interactive(cmd[0], cmd[1:]...)
+	// Through sudo, which may ask for a password: attached to the terminal.
+	if err := (run.Runner{}).Interactive(cmd[0], cmd[1:]...); err != nil {
+		return err
+	}
+	o.out().OK("installed %s with %s", andList(pkgs), pm)
+	return nil
 }
 
 // notInstalled is the error when the user (or the lack of a terminal to
@@ -221,7 +249,7 @@ var httpClient = &http.Client{Transport: &http.Transport{
 }}
 
 // downloadRelease puts the latest release binary of tool in ~/.local/bin.
-func downloadRelease(tool string) error {
+func downloadRelease(p *ui.Printer, tool string) error {
 	bin := filepath.Join(config.Home(), ".local", "bin")
 	if _, err := os.Lstat(filepath.Join(bin, tool)); err == nil {
 		return fmt.Errorf("%s exists but isn't an executable program; move it aside", config.Collapse(filepath.Join(bin, tool)))
@@ -230,9 +258,9 @@ func downloadRelease(tool string) error {
 	if err != nil {
 		return err
 	}
-	fmt.Printf("installed %s (sha256 verified)\n", config.Collapse(dst))
+	p.OK("installed %s's latest release as %s (checksum verified)", tool, config.Collapse(dst))
 	if !onPath(bin) {
-		fmt.Printf("note: %s isn't on PATH yet; the shell config adds it\n", config.Collapse(bin))
+		p.Detail("%s isn't on PATH yet; the shell config adds it", config.Collapse(bin))
 	}
 	return nil
 }
@@ -251,7 +279,6 @@ func installRelease(tool, dir string) (string, error) {
 	}
 	asset := rel.asset(tag, runtime.GOOS, runtime.GOARCH)
 	base := "https://github.com/" + rel.repo + "/releases/download/" + tag + "/"
-	fmt.Printf("downloading %s %s (%s)\n", tool, tag, asset)
 	sums, err := get(base + rel.sums(tag))
 	if err != nil {
 		return "", err

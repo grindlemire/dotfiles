@@ -1,13 +1,13 @@
 package initcmd
 
 import (
-	"fmt"
 	"io"
 	"os"
 	"path/filepath"
 
 	"github.com/grindlemire/dotfiles/dot/internal/config"
 	"github.com/grindlemire/dotfiles/dot/internal/run"
+	"github.com/grindlemire/dotfiles/dot/internal/ui"
 )
 
 // fetchChezmoi puts chezmoi's latest release binary in dir and returns its
@@ -19,7 +19,7 @@ var fetchChezmoi = func(dir string) (string, error) { return installRelease("che
 // points DOT_CHEZMOI at it. The returned func undoes that and removes the
 // folder. If the fetch fails, it says why and the plan step says that
 // installing chezmoi comes first.
-func tempChezmoi(repos []config.Repo) (cleanup func()) {
+func tempChezmoi(p *ui.Printer, repos []config.Repo) (cleanup func()) {
 	cleanup = func() {}
 	if run.Has("chezmoi") {
 		return cleanup
@@ -31,20 +31,24 @@ func tempChezmoi(repos []config.Repo) (cleanup func()) {
 	if !cloned {
 		return cleanup
 	}
+	failed := func(err error) {
+		p.Info("chezmoi isn't installed, and fetching it for the dry run failed")
+		p.Detail("%v", err)
+	}
 	tmp, err := os.MkdirTemp("", "dots-chezmoi-")
 	if err != nil {
-		fmt.Printf("chezmoi isn't installed, and fetching it for the dry run failed: %v\n", err)
+		failed(err)
 		return cleanup
 	}
-	p, err := fetchChezmoi(tmp)
+	bin, err := fetchChezmoi(tmp)
 	if err != nil {
 		os.RemoveAll(tmp) // made by us just now
-		fmt.Printf("chezmoi isn't installed, and fetching it for the dry run failed: %v\n", err)
+		failed(err)
 		return cleanup
 	}
 	old, had := os.LookupEnv("DOT_CHEZMOI")
-	os.Setenv("DOT_CHEZMOI", p)
-	fmt.Println("chezmoi isn't installed: fetched chezmoi into a temporary folder for this dry run only, to show the plan; it is removed afterwards")
+	os.Setenv("DOT_CHEZMOI", bin)
+	p.Info("fetched chezmoi into a temporary folder for this dry run, to show the plan; it is removed afterwards")
 	return func() {
 		if had {
 			os.Setenv("DOT_CHEZMOI", old)

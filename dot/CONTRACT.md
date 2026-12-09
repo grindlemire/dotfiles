@@ -126,8 +126,8 @@ private), then the `run_` scripts of every source (scripts run when named as
 targets). A script may read files from either source (`20-mise.sh` runs
 `mise install`, which reads the private mise `conf.d` too), so it never sees
 the other source's files out of date; a `run_before_` script runs after the
-files too. `dots init` offers `dots adopt` for a source once its files are
-applied, so a failing script doesn't stop the offer.
+files too. `dots init` offers `dots adopt` once every source's files are
+applied, before the scripts, so a failing script doesn't stop the offer.
 `--force <path>...` applies named targets anyway (on a corp machine it moves
 what is there to `<path>.before-dots` first). `--dry-run` prints the plan (the
 files it would update, the skips, and the setup scripts that would run, named
@@ -172,10 +172,10 @@ checks and prints the steps.
 Every skip for a target in that table that is a regular file has the fix
 `dots adopt <path> (keeps its settings)` (in `dots status`, the skip line
 ends with `; to keep its settings: dots adopt <path>`). `dots init` (full
-profile), after each source's safe apply, offers each such skipped target,
-one question per file, defaulting to no: `Adopt <path>? Its contents move to
-<local file> and keep working, the managed file takes its place, and a copy
-is kept at <path>.before-dots.` It never adopts under `--yes` or without a
+profile), once every source's files are applied, offers each such skipped
+target, one question per file, defaulting to no: `Adopt <path>? Its contents
+move to <local file> and keep working, the managed file takes its place, and
+a copy is kept at <path>.before-dots.` It never adopts under `--yes` or without a
 terminal (it says so and names `dots adopt <path>`); under `--dry-run` it
 prints what adopting would do. "A terminal" means stdin, where the answers
 are read, for this and every other question dots asks: stdout may be a pipe
@@ -227,7 +227,7 @@ is skipped, not created.
 
 | Command | Flags |
 |---|---|
-| `dots init [user]` | `--profile full\|corp`, `--gui=true\|false` (default: guess), `--yes` (never prompt: accept defaults, allow non-interactive package installs, skip logins), `--no-private`, `--public-remote URL`, `--private-remote URL`, `--dry-run`, `--force` (move a foreign chezmoi config and state aside to `*.before-dots` instead of stopping; see Safe apply) |
+| `dots init [user]` | `--profile full\|corp`, `--gui=true\|false` (default: guess), `--yes` (never prompt: accept defaults, allow non-interactive package installs, skip logins), `--no-private`, `--public-remote URL`, `--private-remote URL`, `--dry-run`, `-v` (with `--dry-run`, also show each file's changes), `--force` (move a foreign chezmoi config and state aside to `*.before-dots` instead of stopping; see Safe apply) |
 | `dots apply` | `--dry-run`, `-v` (name every file; with `--dry-run`, also show each file's changes), `--force <path>...`, `--public-only`, `--private-only` |
 | `dots update` | `--dry-run` |
 | `dots upgrade` | |

@@ -3,7 +3,6 @@ package initcmd
 import (
 	"encoding/json"
 	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"sync"
@@ -11,6 +10,7 @@ import (
 
 	"github.com/grindlemire/dotfiles/dot/internal/config"
 	"github.com/grindlemire/dotfiles/dot/internal/run"
+	"github.com/grindlemire/dotfiles/dot/internal/ui"
 )
 
 type login struct {
@@ -23,7 +23,7 @@ var logins = []login{
 	{"gh", "gh auth login", func() (bool, error) { return quick("gh", "auth", "status", "--hostname", "github.com") }},
 	{"gs", "gs login", gsLoggedIn},
 	{"op", "open the 1Password app and turn on its CLI integration, or op signin", func() (bool, error) { return quick("op", "whoami") }},
-	{"claude", "run claude and log in", func() (bool, error) { return claudeLoggedIn(), nil }},
+	{"claude", "claude, then log in", func() (bool, error) { return claudeLoggedIn(), nil }},
 }
 
 // loginTimeout is how long one login check may take.
@@ -69,36 +69,65 @@ func claudeLoggedIn() bool {
 	return ok && string(v) != "null"
 }
 
-// printLogins prints the checklist of logins dots doesn't do itself. The
-// checks run at once, each for at most loginTimeout, so the list comes out
-// within seconds even when a tool hangs; one that couldn't tell is marked ?.
-func printLogins() {
-	lines := make([]string, len(logins))
+// printLogins prints the Logins group for the logins dots doesn't do
+// itself: one line for those logged in, then a line (and fix) for each that
+// isn't. The checks run at once, each for at most loginTimeout, so the group
+// comes out within seconds even when a tool hangs.
+func printLogins(p *ui.Printer) {
+	states := make([]loginState, len(logins))
 	var wg sync.WaitGroup
 	for i, l := range logins {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			lines[i] = loginLine(l)
+			states[i] = check(l)
 		}()
 	}
 	wg.Wait()
-	for _, l := range lines {
-		fmt.Println(l)
+	p.Group("Logins")
+	var in []string
+	for i, st := range states {
+		if st == loggedIn {
+			in = append(in, logins[i].tool)
+		}
+	}
+	if len(in) > 0 {
+		p.OK("%s logged in", andList(in))
+	}
+	for i, st := range states {
+		l := logins[i]
+		switch st {
+		case toolMissing:
+			p.Info("%s isn't installed yet (mise install adds it)", l.tool)
+		case unknown:
+			p.Warn("couldn't tell whether %s is logged in (the check took over %s)", l.tool, loginTimeout)
+			p.Fix("%s", l.how)
+		case loggedOut:
+			p.Warn("%s isn't logged in", l.tool)
+			p.Fix("%s", l.how)
+		}
 	}
 }
 
-func loginLine(l login) string {
+type loginState int
+
+const (
+	loggedIn loginState = iota
+	loggedOut
+	toolMissing
+	unknown // the check ran out of time
+)
+
+func check(l login) loginState {
 	if !run.Has(l.tool) {
-		return fmt.Sprintf("  [ ] %-7s not installed yet (mise install, or dots update)", l.tool)
+		return toolMissing
 	}
 	in, err := l.ok()
 	switch {
 	case err != nil:
-		return fmt.Sprintf("  [?] %-7s couldn't tell (the check took over %s); if not logged in: %s", l.tool, loginTimeout, l.how)
+		return unknown
 	case in:
-		return fmt.Sprintf("  [x] %-7s logged in", l.tool)
-	default:
-		return fmt.Sprintf("  [ ] %-7s %s", l.tool, l.how)
+		return loggedIn
 	}
+	return loggedOut
 }

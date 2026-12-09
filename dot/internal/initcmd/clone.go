@@ -8,6 +8,7 @@ import (
 
 	"github.com/grindlemire/dotfiles/dot/internal/config"
 	"github.com/grindlemire/dotfiles/dot/internal/run"
+	"github.com/grindlemire/dotfiles/dot/internal/ui"
 	"github.com/grindlemire/dotfiles/dot/internal/update"
 )
 
@@ -16,29 +17,23 @@ var noPrompt = []string{"GIT_TERMINAL_PROMPT=0", "GCM_INTERACTIVE=never"}
 
 // existing handles a clone that is already there: fetch it (not under
 // --dry-run), then fast-forward it when it is clean and on its default
-// branch, so init applies current files rather than stale ones. It returns
-// false when dir doesn't exist; an error when something that isn't a clone
-// is in the way.
+// branch, so init applies current files rather than stale ones. It prints
+// the repo's line in the Repos group. It returns false when dir doesn't
+// exist; an error when something that isn't a clone is in the way.
 func existing(o *options, name, dir string) (bool, error) {
 	if run.IsRepo(dir) {
 		repo := config.Repo{Name: name, Dir: dir}
-		if o.dryRun {
-			fmt.Printf("%s: already cloned at %s\n", name, config.Collapse(dir))
-			_ = update.FastForward(repo, true, os.Stdout)
-			if n, ok := run.Behind(dir); ok && n > 0 {
-				fmt.Printf("%s: (as of its last fetch; the plan below is for what is checked out now)\n", name)
-			}
-			return true, nil
-		}
+		var r update.Pulled
 		g := run.Runner{Dir: dir, Env: noPrompt}
-		if _, err := g.Output("git", "fetch", "--quiet"); err != nil {
-			fmt.Printf("%s: already cloned at %s; fetch failed (left as is): %v\n", name, config.Collapse(dir), err)
-			return true, nil
+		if o.dryRun {
+			r = update.FastForward(repo, true)
+		} else if _, err := g.Output("git", "fetch", "--quiet"); err != nil {
+			r = update.Pulled{Name: name, Mark: ui.Warn, Text: "couldn't fetch " + name + ", so it stays as it is",
+				Fix: "dots update (once the network is back)", Detail: err.Error()}
+		} else {
+			r = update.FastForward(repo, false)
 		}
-		fmt.Printf("%s: already cloned at %s; fetched\n", name, config.Collapse(dir))
-		if err := update.FastForward(repo, false, os.Stdout); err != nil {
-			fmt.Printf("%s: %v\n", name, err)
-		}
+		update.PrintRepos(o.out(), []update.Pulled{r}, o.dryRun)
 		return true, nil
 	}
 	entries, err := os.ReadDir(dir)
@@ -59,7 +54,7 @@ func existing(o *options, name, dir string) (bool, error) {
 // useRepoHooks points the clone's core.hooksPath at its hooks/ folder, so
 // hooks/pre-commit (the leak check) runs on every commit there. A hooksPath
 // that is already set is left alone.
-func useRepoHooks(name, dir string, dryRun bool) {
+func useRepoHooks(p *ui.Printer, name, dir string, dryRun bool) {
 	if _, err := os.Stat(filepath.Join(dir, "hooks", "pre-commit")); err != nil {
 		return
 	}
@@ -68,20 +63,23 @@ func useRepoHooks(name, dir string, dryRun bool) {
 		return
 	}
 	if dryRun {
-		fmt.Printf("%s: would set core.hooksPath=hooks, so commits run its leak check\n", name)
+		p.Info("would turn on the leak check for commits in %s", name)
 		return
 	}
 	if _, err := g.Output("git", "config", "--local", "core.hooksPath", "hooks"); err != nil {
-		fmt.Printf("%s: couldn't set core.hooksPath (commits skip its leak check): %v\n", name, err)
+		p.Warn("couldn't turn on the leak check for commits in %s", name)
+		p.Detail("%v", err)
+		p.Fix("git -C %s config core.hooksPath hooks", config.Collapse(dir))
 		return
 	}
-	fmt.Printf("%s: core.hooksPath=hooks, so commits run its leak check\n", name)
+	p.OK("turned on the leak check for commits in %s", name)
 }
 
 // clonePublic clones the public repo anonymously from public_remote, falling
 // back to the GitHub URL. If the fallback is used, cfg.PublicRemote is left
 // as configured (origin is the GitHub URL).
 func clonePublic(o *options, cfg *config.Config) error {
+	p := o.out()
 	if ok, err := existing(o, "dotfiles", cfg.PublicDir); ok || err != nil {
 		return err
 	}
@@ -89,97 +87,114 @@ func clonePublic(o *options, cfg *config.Config) error {
 	if gh := githubURL(cfg.User, "dotfiles"); gh != cfg.PublicRemote {
 		urls = append(urls, gh)
 	}
+	dir := config.Collapse(cfg.PublicDir)
 	if o.dryRun {
-		fmt.Printf("would clone %s into %s (anonymously; falling back to %s)\n", urls[0], config.Collapse(cfg.PublicDir), urls[len(urls)-1])
+		p.Info("would clone dotfiles from %s into %s", urls[0], dir)
+		if len(urls) > 1 {
+			p.Detail("anonymously; if that fails, from %s", urls[1])
+		}
 		return nil
 	}
 	if err := os.MkdirAll(filepath.Dir(cfg.PublicDir), 0o755); err != nil {
 		return err
 	}
-	var lastErr error
+	var errs []string
 	for _, u := range urls {
 		_, err := run.Runner{Env: noPrompt}.Output("git", "-c", "credential.helper=", "clone", "--quiet", u, cfg.PublicDir)
 		if err == nil {
-			fmt.Printf("cloned %s into %s\n", u, config.Collapse(cfg.PublicDir))
+			p.OK("cloned dotfiles from %s into %s", u, dir)
 			return nil
 		}
-		fmt.Printf("couldn't clone %s anonymously: %v\n", u, err)
-		lastErr = err
+		errs = append(errs, fmt.Sprintf("%s: %v", u, err))
 	}
-	return fmt.Errorf("couldn't clone the public repo: %w", lastErr)
+	p.Fail("couldn't clone dotfiles")
+	for _, e := range errs {
+		p.Detail("%s", e)
+	}
+	p.Fix("dots init --public-remote <a URL that works>")
+	return fmt.Errorf("couldn't clone the public repo")
 }
 
 // clonePrivate clones the private repo: first from private_remote with
 // whatever git credentials exist, then from GitHub through gh (logging in by
 // device code if needed and allowed). It returns whether the repo is there.
 func clonePrivate(o *options, cfg config.Config) bool {
+	p := o.out()
 	dir := cfg.PrivateDir
 	ok, err := existing(o, "dotfiles-private", dir)
 	if err != nil {
-		fmt.Println("dotfiles-private:", err)
+		p.Warn("dotfiles-private isn't cloned: %v", err)
 		return false
 	}
 	if ok {
 		return true
 	}
 	gh := githubURL(cfg.User, "dotfiles-private")
+	d := config.Collapse(dir)
 	if o.dryRun {
-		fmt.Printf("would clone %s into %s (existing git credentials; else %s through gh)\n", cfg.PrivateRemote, config.Collapse(dir), gh)
+		p.Info("would clone dotfiles-private from %s into %s", cfg.PrivateRemote, d)
+		p.Detail("with this machine's git credentials; else from %s through gh", gh)
 		return false
 	}
 	if err := os.MkdirAll(filepath.Dir(dir), 0o755); err != nil {
-		fmt.Println("dotfiles-private:", err)
+		p.Warn("dotfiles-private isn't cloned: %v", err)
 		return false
 	}
 	if _, err := (run.Runner{Env: noPrompt}).Output("git", "clone", "--quiet", cfg.PrivateRemote, dir); err == nil {
-		fmt.Printf("cloned %s into %s\n", cfg.PrivateRemote, config.Collapse(dir))
+		p.OK("cloned dotfiles-private from %s into %s", cfg.PrivateRemote, d)
 		return true
 	}
-	fmt.Printf("no git credentials for %s here\n", cfg.PrivateRemote)
-	if ghPath, found := run.Look("gh"); found {
-		if ghLogin(o) {
+	why := ""
+	if ghPath, found := run.Look("gh"); !found {
+		why = "gh isn't installed, so GitHub login isn't available either"
+	} else {
+		p.Info("no git credentials for %s here; trying GitHub through gh", cfg.PrivateRemote)
+		if loggedIn, reason := ghLogin(o); !loggedIn {
+			why = reason
+		} else {
 			helper := "!" + ghPath + " auth git-credential"
 			_, err := run.Runner{Env: noPrompt}.Output("git", "-c", "credential.helper=", "-c", "credential.helper="+helper,
 				"clone", "--quiet", gh, dir)
 			if err == nil {
-				fmt.Printf("cloned %s into %s with gh's credentials\n", gh, config.Collapse(dir))
-				setupGitHubRemote(dir, gh, cfg.PrivateRemote, helper)
+				p.OK("cloned dotfiles-private from %s into %s with gh's login", gh, d)
+				setupGitHubRemote(p, dir, gh, cfg.PrivateRemote, helper)
 				return true
 			}
-			fmt.Printf("couldn't clone %s with gh: %v\n", gh, err)
+			why = fmt.Sprintf("cloning %s with gh failed: %v", gh, err)
 		}
-	} else {
-		fmt.Println("gh isn't installed, so GitHub login isn't available")
 	}
-	fmt.Println("continuing without the private repo")
-	fmt.Printf("to add it later: set up git credentials for %s, or run gh auth login; then run dots init again (it only fills in what's missing)\n", cfg.PrivateRemote)
+	p.Warn("dotfiles-private isn't cloned, so init goes on without it")
+	p.Detail("no git credentials for %s, and %s", cfg.PrivateRemote, why)
+	p.Fix("gh auth login (or set up git credentials for %s), then dots init", cfg.PrivateRemote)
 	return false
 }
 
 // ghLogin makes sure gh is logged in to github.com, offering a device-code
-// login (approvable from another device) unless --yes.
-func ghLogin(o *options) bool {
+// login (approvable from another device) unless --yes. When it isn't, it
+// says why.
+func ghLogin(o *options) (bool, string) {
 	if (run.Runner{}).Quiet("gh", "auth", "status", "--hostname", "github.com") {
-		return true
+		return true, ""
 	}
 	if o.yes {
-		fmt.Println("gh isn't logged in, and --yes skips logins")
-		return false
+		return false, "gh isn't logged in (--yes skips logins)"
 	}
-	if !run.Confirm("Log in to GitHub with gh? It shows a code you can approve from any device", true) {
-		return false
+	if !run.Confirm(askLine("Log in to GitHub with gh? It shows a code you can approve from any device"), true) {
+		return false, "gh isn't logged in"
 	}
 	if err := (run.Runner{}).Interactive("gh", "auth", "login", "--web", "--hostname", "github.com"); err != nil {
-		fmt.Println("gh auth login:", err)
-		return false
+		return false, "gh auth login failed: " + err.Error()
 	}
-	return (run.Runner{}).Quiet("gh", "auth", "status", "--hostname", "github.com")
+	if !(run.Runner{}).Quiet("gh", "auth", "status", "--hostname", "github.com") {
+		return false, "gh still isn't logged in"
+	}
+	return true, ""
 }
 
 // setupGitHubRemote keeps the GitHub URL as remote "github" (which the
 // branch keeps tracking, with gh as its credential helper) and points origin
 // at private_remote.
-func setupGitHubRemote(dir, ghURL, remote, helper string) {
+func setupGitHubRemote(p *ui.Printer, dir, ghURL, remote, helper string) {
 	if remote == ghURL {
 		_, _ = run.Git(dir, "config", "--local", "--add", "credential.https://github.com.helper", "")
 		_, _ = run.Git(dir, "config", "--local", "--add", "credential.https://github.com.helper", helper)
@@ -193,9 +208,11 @@ func setupGitHubRemote(dir, ghURL, remote, helper string) {
 	}
 	for _, s := range steps {
 		if _, err := run.Git(dir, s...); err != nil {
-			fmt.Printf("dotfiles-private: git %v: %v\n", s, err)
+			p.Warn("couldn't point dotfiles-private's origin at %s", remote)
+			p.Detail("%v", err)
+			p.Fix("%s", run.Format("git", append([]string{"-C", config.Collapse(dir)}, s...)...))
 			return
 		}
 	}
-	fmt.Printf("remotes: origin = %s, github = %s (the branch tracks github)\n", remote, ghURL)
+	p.Detail("origin is %s; the branch tracks %s through gh", remote, ghURL)
 }

@@ -17,6 +17,7 @@ import (
 	"github.com/grindlemire/dotfiles/dot/internal/config"
 	"github.com/grindlemire/dotfiles/dot/internal/run"
 	"github.com/grindlemire/dotfiles/dot/internal/run/runtest"
+	"github.com/grindlemire/dotfiles/dot/internal/ui"
 )
 
 func TestParse(t *testing.T) {
@@ -338,7 +339,7 @@ func TestDownloadRelease(t *testing.T) {
 	}
 	home := runtest.FakeHome(t)
 	for _, tool := range []string{"chezmoi", "mise"} {
-		if err := downloadRelease(tool); err != nil {
+		if err := downloadRelease(ui.New(io.Discard), tool); err != nil {
 			t.Fatalf("%s: %v", tool, err)
 		}
 		p := filepath.Join(home, ".local", "bin", tool)
@@ -347,7 +348,7 @@ func TestDownloadRelease(t *testing.T) {
 			t.Fatalf("%s --version: %v\n%s", tool, err, out)
 		}
 		t.Logf("%s", out)
-		if err := downloadRelease(tool); err == nil {
+		if err := downloadRelease(ui.New(io.Discard), tool); err == nil {
 			t.Errorf("%s: second download overwrote the existing binary", tool)
 		}
 	}
@@ -366,21 +367,21 @@ func TestUseRepoHooks(t *testing.T) {
 		return strings.TrimSpace(out)
 	}
 
-	useRepoHooks("dotfiles", dir, false)
+	useRepoHooks(ui.New(io.Discard), "dotfiles", dir, false)
 	if got := hooksPath(); got != "" {
 		t.Fatalf("no hooks/pre-commit: hooksPath %q, want unset", got)
 	}
 	runtest.Write(t, filepath.Join(dir, "hooks", "pre-commit"), "#!/bin/sh\n")
-	useRepoHooks("dotfiles", dir, true)
+	useRepoHooks(ui.New(io.Discard), "dotfiles", dir, true)
 	if got := hooksPath(); got != "" {
 		t.Fatalf("dry run set hooksPath %q", got)
 	}
-	useRepoHooks("dotfiles", dir, false)
+	useRepoHooks(ui.New(io.Discard), "dotfiles", dir, false)
 	if got := hooksPath(); got != "hooks" {
 		t.Fatalf("hooksPath %q, want hooks", got)
 	}
 	runtest.Git(t, dir, "config", "--local", "core.hooksPath", "elsewhere")
-	useRepoHooks("dotfiles", dir, false)
+	useRepoHooks(ui.New(io.Discard), "dotfiles", dir, false)
 	if got := hooksPath(); got != "elsewhere" {
 		t.Fatalf("an existing hooksPath was changed to %q", got)
 	}
@@ -521,7 +522,7 @@ func noChezmoi(t *testing.T) (args []string, tmp string) {
 	}
 	tmp = t.TempDir()
 	t.Setenv("TMPDIR", tmp)
-	return []string{"acme", "--dry-run", "--gui=false", "--no-private", "--public-remote", remote.Bare}, tmp
+	return []string{"acme", "--dry-run", "-v", "--gui=false", "--no-private", "--public-remote", remote.Bare}, tmp
 }
 
 // TestDryRunFetchesChezmoi: without chezmoi, a dry run fetches it into a
@@ -560,7 +561,7 @@ func TestDryRunFetchesChezmoi(t *testing.T) {
 	if !strings.Contains(out, "fetched chezmoi into a temporary folder for this dry run") {
 		t.Errorf("didn't say chezmoi was fetched for the dry run:\n%s", out)
 	}
-	if !strings.Contains(out, "dotfiles: would apply") {
+	if !strings.Contains(out, "Files     · would update ") {
 		t.Errorf("no plan:\n%s", out)
 	}
 	if !strings.Contains(out, "+box1 full false") {

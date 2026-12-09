@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/grindlemire/dotfiles/dot/internal/run/runtest"
+	"github.com/grindlemire/dotfiles/dot/internal/ui"
 )
 
 // TestLoginsDontHang: a login check that never finishes (here gh, and a
@@ -28,15 +29,17 @@ func TestLoginsDontHang(t *testing.T) {
 	loginTimeout = 300 * time.Millisecond
 
 	start := time.Now()
-	out := captureOutput(t, printLogins)
+	var out strings.Builder
+	printLogins(ui.New(&out))
 	if d := time.Since(start); d > 5*time.Second {
 		t.Errorf("printLogins took %s", d)
 	}
-	lines := strings.Split(strings.TrimRight(out, "\n"), "\n")
-	if len(lines) != 4 ||
-		!strings.HasPrefix(lines[0], "  [?] gh      couldn't tell") ||
-		!strings.HasPrefix(lines[2], "  [x] op      logged in") ||
-		!strings.HasPrefix(lines[3], "  [ ] claude  not installed") {
-		t.Errorf("checklist:\n%s", out)
+	want := "  Logins    ✓ op logged in\n" +
+		"            ! couldn't tell whether gh is logged in (the check took over 300ms)\n" +
+		"              fix: gh auth login\n" +
+		"            · gs isn't installed yet (mise install adds it)\n" +
+		"            · claude isn't installed yet (mise install adds it)\n"
+	if out.String() != want {
+		t.Errorf("got:\n%s\nwant:\n%s", out.String(), want)
 	}
 }

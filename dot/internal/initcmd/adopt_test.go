@@ -1,6 +1,7 @@
 package initcmd
 
 import (
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
@@ -72,9 +73,14 @@ func TestInitOffersAdopt(t *testing.T) {
 		t.Helper()
 		run.StdinIsTerminal = func() bool { return tty }
 		asked = nil
-		out, err := captureStdout(t, func() error { _, err := chezmoiInitApply(o, cfg, cfg.PublicRepo(), false); return err })
+		out, err := captureStdout(t, func() error {
+			if _, failed := applySources(o, cfg, []config.Repo{cfg.PublicRepo()}, false); failed {
+				return fmt.Errorf("failed")
+			}
+			return nil
+		})
 		if err != nil {
-			t.Fatalf("chezmoiInitApply: %v\n%s", err, out)
+			t.Fatalf("applySources: %v\n%s", err, out)
 		}
 		return out
 	}
@@ -95,22 +101,22 @@ func TestInitOffersAdopt(t *testing.T) {
 
 	out := initRun(&options{yes: true}, true)
 	untouched("--yes")
-	if len(asked) > 0 || !strings.Contains(out, "~/.ssh/config: not adopted (--yes never adopts); dots adopt ~/.ssh/config keeps its settings") {
+	if len(asked) > 0 || !strings.Contains(out, "· ~/.ssh/config not adopted (--yes never adopts)\n              dots adopt ~/.ssh/config keeps its settings") {
 		t.Errorf("--yes: asked %q\n%s", asked, out)
 	}
-	if !strings.Contains(out, "; to keep its settings: dots adopt ~/.config/git/config") {
+	if !strings.Contains(out, "fix: dots adopt ~/.config/git/config (keeps its settings)") {
 		t.Errorf("--yes: no adopt hint on the skip line:\n%s", out)
 	}
 
 	out = initRun(&options{}, false)
 	untouched("no terminal")
-	if len(asked) > 0 || !strings.Contains(out, "~/.config/git/config: not adopted (no terminal to ask)") {
+	if len(asked) > 0 || !strings.Contains(out, "~/.config/git/config not adopted (no terminal to ask)") {
 		t.Errorf("no terminal: asked %q\n%s", asked, out)
 	}
 
 	out = initRun(&options{dryRun: true}, true)
 	untouched("--dry-run")
-	if len(asked) > 0 || !strings.Contains(out, "dots init would ask whether to adopt ~/.ssh/config (default no):\nwould adopt ~/.ssh/config:") {
+	if len(asked) > 0 || !strings.Contains(out, "? would ask whether to adopt ~/.ssh/config (default no)\n            · would adopt ~/.ssh/config:\n") {
 		t.Errorf("--dry-run: asked %q\n%s", asked, out)
 	}
 
@@ -119,7 +125,7 @@ func TestInitOffersAdopt(t *testing.T) {
 	if len(asked) != 2 || !strings.Contains(asked[0], "Adopt ~/.config/git/config? Its contents move to ~/.config/git/local.gitconfig and keep working, the managed file takes its place, and a copy is kept at ~/.config/git/config.before-dots.") {
 		t.Errorf("questions: %q", asked)
 	}
-	if !strings.Contains(out, "~/.ssh/config: left as it is") {
+	if !strings.Contains(out, "· ~/.ssh/config left as it is") {
 		t.Errorf("answered no:\n%s", out)
 	}
 
@@ -203,9 +209,9 @@ mode = "symlink"
 		t.Errorf("questions: %q\n%s", *asked, out)
 	}
 	for _, want := range []string{
-		"; to keep its settings: dots adopt ~/.config/git/config",
-		"~/.config/git/config: left as it is",
-		"~/.ssh/config: left as it is",
+		"fix: dots adopt ~/.config/git/config (keeps its settings)",
+		"~/.config/git/config left as it is",
+		"~/.ssh/config left as it is",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("output lacks %q:\n%s", want, out)
@@ -239,7 +245,7 @@ func TestInitAdoptsDespiteFailingScript(t *testing.T) {
 	if len(*asked) != 1 || !strings.HasPrefix((*asked)[0], "Adopt ~/.config/git/config?") {
 		t.Errorf("questions: %q\n%s", *asked, out)
 	}
-	adopted, ran := strings.Index(out, "adopted ~/.config/git/config:"), strings.Index(out, "script-ran")
+	adopted, ran := strings.Index(out, "✓ adopted ~/.config/git/config\n"), strings.Index(out, "script-ran")
 	if adopted < 0 || ran < 0 || adopted > ran {
 		t.Errorf("want the adopt, then the script:\n%s", out)
 	}
