@@ -39,6 +39,9 @@ type Plan struct {
 	// usual SkipMessage (a modify_ target that is a link elsewhere, a target
 	// dots adopt can take over, a dependent target).
 	Reasons map[string]string
+	// Why holds the Skip report for a skipped target when it isn't the
+	// usual OwnFileSkip; it covers the same targets as Reasons.
+	Why map[string]Skip
 	// Hidden are targets skipped because a parent folder was skipped. They
 	// aren't reported one by one.
 	Hidden []string
@@ -86,7 +89,8 @@ func (p *Plan) Counts() (changes, scripts int) {
 	return
 }
 
-// SkipMessage is the contract's message for a skipped target.
+// SkipMessage is the one-line message for a skipped target, as dots status
+// prints it; dots apply prints the Skip report instead.
 func SkipMessage(target string) string {
 	p := config.Collapse(target)
 	return "skip: " + p + " exists and isn't managed by dots; move it aside or run dots apply --force " + p
@@ -100,12 +104,62 @@ func LinkSkipMessage(target, dest string) string {
 		", outside the dotfiles; dots apply --force " + p + " would replace the link with a file"
 }
 
-// SkipLine is what to print for a skipped target.
+// SkipLine is the one-line message for a skipped target.
 func (p *Plan) SkipLine(target string) string {
 	if r, ok := p.Reasons[target]; ok {
 		return r
 	}
 	return SkipMessage(target)
+}
+
+// Skip is how dots apply reports a target it leaves alone: what is wrong in
+// plain words, and the command that fixes it. Fix is empty for a target that
+// only waits on another skipped target.
+type Skip struct {
+	Text string
+	Fix  string
+}
+
+// SkipFor is the report for a skipped target.
+func (p *Plan) SkipFor(target string) Skip {
+	if s, ok := p.Why[target]; ok {
+		return s
+	}
+	return OwnFileSkip(target)
+}
+
+// OwnFileSkip reports a target that is already there and isn't dots'.
+func OwnFileSkip(target string) Skip {
+	t := config.Collapse(target)
+	return Skip{
+		Text: t + " is already there and isn't from dots, so dots leaves it alone",
+		Fix:  "dots apply --force " + t + " (replaces it; move it aside first to keep a copy)",
+	}
+}
+
+// LinkSkip reports a modify_ target that is a link to somewhere outside the
+// repos.
+func LinkSkip(target, dest string) Skip {
+	t := config.Collapse(target)
+	return Skip{
+		Text: t + " is a link to " + config.Collapse(dest) + ", outside the dotfiles, so dots leaves it alone",
+		Fix:  "dots apply --force " + t + " (replaces the link with a file)",
+	}
+}
+
+// AdoptSkip reports a target dots adopt can take over.
+func AdoptSkip(target string) Skip {
+	t := config.Collapse(target)
+	return Skip{
+		Text: t + " is already there and isn't from dots, so dots leaves it alone",
+		Fix:  "dots adopt " + t + " (keeps its settings)",
+	}
+}
+
+// DependentSkip reports a target held back while the one it depends on is
+// skipped.
+func DependentSkip(target, on, why string) Skip {
+	return Skip{Text: config.Collapse(target) + " waits for " + config.Collapse(on) + ": " + why}
 }
 
 // planInput is what MakePlan decides from, so the decision can be tested
@@ -166,13 +220,15 @@ func decide(p *Plan, in planInput) {
 		}
 		return false
 	}
-	skip := func(target, reason string) {
+	skip := func(target, reason string, why Skip) {
 		p.Skips = append(p.Skips, target)
 		if reason != "" {
 			if p.Reasons == nil {
 				p.Reasons = map[string]string{}
+				p.Why = map[string]Skip{}
 			}
 			p.Reasons[target] = reason
+			p.Why[target] = why
 		}
 	}
 	for _, st := range in.status {
@@ -191,18 +247,18 @@ func decide(p *Plan, in planInput) {
 			p.Hidden = append(p.Hidden, st.Target)
 		case kind == KindModify:
 			if dest, ok := foreignLink(st.Target, in.repos); ok {
-				skip(st.Target, LinkSkipMessage(st.Target, dest))
+				skip(st.Target, LinkSkipMessage(st.Target, dest), LinkSkip(st.Target, dest))
 				continue
 			}
 			p.Steps = append(p.Steps, step)
 		case safe(st, m, in):
 			p.Steps = append(p.Steps, step)
 		default:
-			reason := ""
+			reason, why := "", Skip{}
 			if _, ok := adoptableIn(in.home, st.Target); ok && IsRegular(st.Target) {
-				reason = AdoptSkipMessage(st.Target)
+				reason, why = AdoptSkipMessage(st.Target), AdoptSkip(st.Target)
 			}
-			skip(st.Target, reason)
+			skip(st.Target, reason, why)
 			skippedDirs = append(skippedDirs, st.Target)
 		}
 	}
@@ -211,7 +267,7 @@ func decide(p *Plan, in planInput) {
 
 // blockDependents moves a dependent target from the steps to the skips when
 // the target it depends on was skipped (or hidden in a skipped folder).
-func blockDependents(p *Plan, home string, skip func(target, reason string)) {
+func blockDependents(p *Plan, home string, skip func(target, reason string, why Skip)) {
 	skipped := map[string]bool{}
 	for _, t := range p.Skips {
 		skipped[t] = true
@@ -229,7 +285,7 @@ func blockDependents(p *Plan, home string, skip func(target, reason string)) {
 				continue
 			}
 			p.Steps = append(p.Steps[:i], p.Steps[i+1:]...)
-			skip(target, DependentSkipMessage(target, on, d.why))
+			skip(target, DependentSkipMessage(target, on, d.why), DependentSkip(target, on, d.why))
 			if p.Blocked == nil {
 				p.Blocked = map[string]string{}
 			}

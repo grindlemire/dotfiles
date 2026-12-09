@@ -11,6 +11,7 @@ import (
 
 	"github.com/grindlemire/dotfiles/dot/internal/config"
 	"github.com/grindlemire/dotfiles/dot/internal/fsx"
+	"github.com/grindlemire/dotfiles/dot/internal/ui"
 )
 
 // fakeHome points HOME and the XDG folders at a temp dir and returns it
@@ -226,6 +227,20 @@ func TestDecide(t *testing.T) {
 	if got := p.SkipLine(h(".mine")); got != SkipMessage(h(".mine")) {
 		t.Errorf("plain skip line = %q", got)
 	}
+	wantSkip := Skip{
+		Text: "~/.shared is a link to ~/Sync/shared, outside the dotfiles, so dots leaves it alone",
+		Fix:  "dots apply --force ~/.shared (replaces the link with a file)",
+	}
+	if got := p.SkipFor(h(".shared")); got != wantSkip {
+		t.Errorf("modify_ link skip:\n got %+v\nwant %+v", got, wantSkip)
+	}
+	wantSkip = Skip{
+		Text: "~/.mine is already there and isn't from dots, so dots leaves it alone",
+		Fix:  "dots apply --force ~/.mine (replaces it; move it aside first to keep a copy)",
+	}
+	if got := p.SkipFor(h(".mine")); got != wantSkip {
+		t.Errorf("plain skip:\n got %+v\nwant %+v", got, wantSkip)
+	}
 }
 
 func must(t *testing.T, err error) {
@@ -261,18 +276,31 @@ func TestCorp(t *testing.T) {
 	cfg.Profile = "corp"
 
 	var out strings.Builder
-	skips, err := Corp(cfg, true, nil, &out)
-	if err != nil || skips != 1 {
-		t.Fatalf("dry run: skips=%d err=%v\n%s", skips, err, out.String())
+	corp := func(dryRun bool, force map[string]bool) (string, Result) {
+		t.Helper()
+		out.Reset()
+		res, err := Corp(cfg, dryRun, force, ui.New(&out))
+		if err != nil {
+			t.Fatalf("Corp: %v\n%s", err, out.String())
+		}
+		return out.String(), res
+	}
+	skipLine := "! ~/.config/git/config is already there and isn't from dots, so dots leaves it alone\n" +
+		"              fix: dots apply --force ~/.config/git/config (moves it to ~/.config/git/config.before-dots first)\n"
+	got, res := corp(true, nil)
+	want := "  Files     · would link 3: ~/.zshrc, ~/.config/zsh/10-a.zsh, ~/.config/zsh/20-b.zsh\n" +
+		"            · would remove 1 stale link: ~/.config/zsh/gone.zsh\n" +
+		"            " + skipLine
+	if got != want || res.ShellChanged {
+		t.Errorf("dry run (shell changed %v):\n got:\n%s\nwant:\n%s", res.ShellChanged, got, want)
 	}
 	if _, err := os.Lstat(filepath.Join(home, ".zshrc")); !os.IsNotExist(err) {
 		t.Fatal("dry run linked something")
 	}
 
-	out.Reset()
-	skips, err = Corp(cfg, false, nil, &out)
-	if err != nil || skips != 1 {
-		t.Fatalf("skips=%d err=%v\n%s", skips, err, out.String())
+	got, res = corp(false, nil)
+	if !strings.HasPrefix(got, "  Files     ✓ linked 3: ") || !strings.Contains(got, skipLine) || !res.ShellChanged {
+		t.Errorf("apply (shell changed %v):\n%s", res.ShellChanged, got)
 	}
 	for _, p := range []string{".zshrc", ".config/zsh/10-a.zsh", ".config/zsh/20-b.zsh"} {
 		if d, err := os.Readlink(filepath.Join(home, p)); err != nil || !strings.HasPrefix(d, src) {
@@ -287,22 +315,18 @@ func TestCorp(t *testing.T) {
 	if b, _ := os.ReadFile(filepath.Join(home, ".config/git/config")); string(b) != "corp's own" {
 		t.Error("corp's git config was changed")
 	}
-	if !strings.Contains(out.String(), "skip: ~/.config/git/config exists") {
-		t.Errorf("no skip message:\n%s", out.String())
-	}
 
 	// Forcing moves the file aside, never deletes it.
-	out.Reset()
-	if _, err := Corp(cfg, false, map[string]bool{filepath.Join(home, ".config/git/config"): true}, &out); err != nil {
-		t.Fatal(err)
-	}
+	got, _ = corp(false, map[string]bool{filepath.Join(home, ".config/git/config"): true})
 	if b, _ := os.ReadFile(filepath.Join(home, ".config/git/config.before-dots")); string(b) != "corp's own" {
 		t.Error("forced file wasn't kept as .before-dots")
 	}
+	if !strings.Contains(got, "moved ~/.config/git/config to ~/.config/git/config.before-dots") {
+		t.Errorf("forced:\n%s", got)
+	}
 
-	out.Reset()
-	if skips, _ := Corp(cfg, false, nil, &out); skips != 0 || !strings.Contains(out.String(), "up to date") {
-		t.Errorf("second run: skips=%d\n%s", skips, out.String())
+	if got, res = corp(false, nil); got != "  Files     ✓ up to date\n" || res.ShellChanged {
+		t.Errorf("second run:\n%s", got)
 	}
 }
 
@@ -355,6 +379,13 @@ func TestDecideDependents(t *testing.T) {
 	want := "skip: ~/.gitconfig isn't written while ~/.config/git/config is skipped: it would split git config --global writes away from the existing ~/.config/git/config"
 	if got := p.SkipLine(h(".gitconfig")); got != want {
 		t.Errorf("skip line:\n got %q\nwant %q", got, want)
+	}
+	wantSkip := Skip{Text: "~/.gitconfig waits for ~/.config/git/config: it would split git config --global writes away from the existing ~/.config/git/config"}
+	if got := p.SkipFor(h(".gitconfig")); got != wantSkip {
+		t.Errorf("skip:\n got %+v\nwant %+v", got, wantSkip)
+	}
+	if got := p.SkipFor(h(".config/git/config")).Fix; got != "dots adopt ~/.config/git/config (keeps its settings)" {
+		t.Errorf("adopt fix = %q", got)
 	}
 	if p.Blocked[h(".gitconfig")] != h(".config/git/config") {
 		t.Errorf("Blocked = %v", p.Blocked)

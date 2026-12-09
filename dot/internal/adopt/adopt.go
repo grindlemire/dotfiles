@@ -17,6 +17,7 @@ import (
 	"github.com/grindlemire/dotfiles/dot/internal/apply"
 	"github.com/grindlemire/dotfiles/dot/internal/config"
 	"github.com/grindlemire/dotfiles/dot/internal/fsx"
+	"github.com/grindlemire/dotfiles/dot/internal/ui"
 )
 
 // Refusal is a path adopt won't take over. Nothing was changed.
@@ -64,10 +65,13 @@ func Main(args []string) int {
 		fmt.Fprintln(os.Stderr, "dots adopt:", err)
 		return 1
 	}
-	if err := Run(cfg, paths, dryRun, os.Stdout); err != nil {
+	p := ui.New(os.Stdout)
+	if err := Run(cfg, paths, dryRun, p); err != nil {
+		p.Summary("")
 		fmt.Fprintln(os.Stderr, "dots adopt:", err)
 		return 1
 	}
+	p.Summary(apply.Done(dryRun, false))
 	return 0
 }
 
@@ -87,9 +91,9 @@ type source struct {
 	plan *apply.Plan
 }
 
-// Run adopts each path, reporting every refusal and failure; it returns an
-// error when any path wasn't adopted.
-func Run(cfg config.Config, paths []string, dryRun bool, out io.Writer) error {
+// Run adopts each path, reporting every refusal and failure in an Adopt
+// group; it returns an error when any path wasn't adopted.
+func Run(cfg config.Config, paths []string, dryRun bool, p *ui.Printer) error {
 	if cfg.Profile == "corp" {
 		return fmt.Errorf("adopt needs chezmoi, which a corp machine doesn't use; dots apply --force <path> moves a file to <path>.before-dots and links dots' copy")
 	}
@@ -124,8 +128,9 @@ func Run(cfg config.Config, paths []string, dryRun bool, out io.Writer) error {
 		return nil
 	}
 	failed := 0
-	for _, p := range paths {
-		target := absTarget(p)
+	p.Group("Adopt")
+	for _, path := range paths {
+		target := absTarget(path)
 		err := func() error {
 			a, ok := apply.AdoptableFor(target)
 			if !ok {
@@ -138,10 +143,10 @@ func Run(cfg config.Config, paths []string, dryRun bool, out io.Writer) error {
 			if err != nil {
 				return err
 			}
-			return Target(src.c, src.plan, a, dryRun, out)
+			return Target(src.c, src.plan, a, dryRun, p)
 		}()
 		if err != nil {
-			fmt.Fprintf(out, "not adopted: %v\n", err)
+			Report(p, err)
 			failed++
 		}
 	}
@@ -200,6 +205,16 @@ func Candidates(plan *apply.Plan) []apply.Adoptable {
 	return c
 }
 
+// Report prints why a target wasn't adopted: a refusal needs a look, any
+// other error is a failure.
+func Report(p *ui.Printer, err error) {
+	if IsRefusal(err) {
+		p.Warn("not adopted: %v", err)
+		return
+	}
+	p.Fail("not adopted: %v", err)
+}
+
 // Target adopts one target that plan (from c's source) skips. The steps keep
 // the original readable at its path until chezmoi has put the managed file
 // there:
@@ -213,7 +228,7 @@ func Candidates(plan *apply.Plan) []apply.Adoptable {
 // If a step fails, what adopt made is removed again; if chezmoi fails, the
 // original is first written back to the target and checked. Nothing is
 // overwritten: both copies are created exclusively.
-func Target(c apply.Chezmoi, plan *apply.Plan, a apply.Adoptable, dryRun bool, out io.Writer) error {
+func Target(c apply.Chezmoi, plan *apply.Plan, a apply.Adoptable, dryRun bool, out *ui.Printer) error {
 	p := config.Collapse(a.Target)
 	local := config.Collapse(a.Local)
 	backup := a.Target + ".before-dots"
@@ -246,12 +261,12 @@ func Target(c apply.Chezmoi, plan *apply.Plan, a apply.Adoptable, dryRun bool, o
 		}
 	}
 	if dryRun {
-		fmt.Fprintf(out, "would adopt %s:\n", p)
-		fmt.Fprintf(out, "  would copy it to %s\n", config.Collapse(backup))
-		fmt.Fprintf(out, "  would move its contents to %s (mode %04o): %s\n", local, localMode, a.How)
-		fmt.Fprintf(out, "  would apply %s from %s\n", p, c.Repo.Name)
+		out.Info("would adopt %s:", p)
+		out.Detail("copy it to %s", config.Collapse(backup))
+		out.Detail("move its contents to %s (mode %04o): %s", local, localMode, a.How)
+		out.Detail("put the managed file from %s in its place", c.Repo.Name)
 		for _, d := range deps {
-			fmt.Fprintf(out, "  would create %s\n", config.Collapse(d))
+			out.Detail("create %s", config.Collapse(d))
 		}
 		return nil
 	}
@@ -298,12 +313,12 @@ func Target(c apply.Chezmoi, plan *apply.Plan, a apply.Adoptable, dryRun bool, o
 		undo()
 		return fmt.Errorf("applying %s failed, so it was put back as it was: %w", p, err)
 	}
-	fmt.Fprintf(out, "adopted %s:\n", p)
-	fmt.Fprintf(out, "  its contents are now in %s: %s\n", local, a.How)
-	fmt.Fprintf(out, "  the original is kept at %s\n", config.Collapse(backup))
-	fmt.Fprintf(out, "  %s now comes from %s\n", p, c.Repo.Name)
+	out.OK("adopted %s", p)
+	out.Detail("its contents are now in %s: %s", local, a.How)
+	out.Detail("the original is kept at %s", config.Collapse(backup))
+	out.Detail("the managed file from %s took its place", c.Repo.Name)
 	for _, d := range deps {
-		fmt.Fprintf(out, "  created %s\n", config.Collapse(d))
+		out.Detail("created %s", config.Collapse(d))
 	}
 	return nil
 }

@@ -2,11 +2,11 @@ package apply
 
 import (
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 
 	"github.com/grindlemire/dotfiles/dot/internal/config"
+	"github.com/grindlemire/dotfiles/dot/internal/ui"
 )
 
 // ForeignChezmoiError says the default chezmoi config, which the public
@@ -65,23 +65,23 @@ func CheckPublicChezmoi(cfg config.Config) error {
 // MovePublicChezmoiAside moves chezmoi's default config and state to
 // <name>.before-dots (for dots init --force after CheckPublicChezmoi refused).
 // It refuses to overwrite an earlier .before-dots.
-func MovePublicChezmoiAside(dryRun bool, out io.Writer) error {
-	for _, p := range []string{config.PublicChezmoiConfig(), config.PublicChezmoiState()} {
-		if _, err := os.Lstat(p); os.IsNotExist(err) {
+func MovePublicChezmoiAside(dryRun bool, p *ui.Printer) error {
+	for _, src := range []string{config.PublicChezmoiConfig(), config.PublicChezmoiState()} {
+		if _, err := os.Lstat(src); os.IsNotExist(err) {
 			continue
 		}
-		dst := p + ".before-dots"
+		dst := src + ".before-dots"
 		if _, err := os.Lstat(dst); err == nil {
 			return fmt.Errorf("%s already exists; move it somewhere else first", config.Collapse(dst))
 		}
 		if dryRun {
-			fmt.Fprintf(out, "would move %s to %s\n", config.Collapse(p), config.Collapse(dst))
+			p.Info("would move %s to %s", config.Collapse(src), config.Collapse(dst))
 			continue
 		}
-		if err := os.Rename(p, dst); err != nil {
+		if err := os.Rename(src, dst); err != nil {
 			return err
 		}
-		fmt.Fprintf(out, "moved %s to %s\n", config.Collapse(p), config.Collapse(dst))
+		p.OK("moved %s to %s", config.Collapse(src), config.Collapse(dst))
 	}
 	return nil
 }

@@ -100,21 +100,25 @@ state dump`), and applies only targets that are safe:
 - the target is an existing real folder where the source is a folder (chezmoi
   only sets its mode), unless the source is `exact_`.
 
-Every other target is skipped and reported as `skip: <path> exists and isn't
-managed by dots; move it aside or run dots apply --force <path>`; targets inside
-a skipped folder, `modify_` targets included, are skipped with it and counted
-in one line. Scripts (`run_*`) always run. A `modify_` target runs unless it is
-inside a skipped folder or is a symlink pointing outside both repo clones
-(chezmoi would replace the link with a regular file and cut it from the file
-it points to); that is reported as `skip: <path> is a link to <dest>, outside
-the dotfiles; dots apply --force <path> would replace the link with a file`.
+Every other target is skipped. `dots apply` reports it in its Files group as
+`! <path> is already there and isn't from dots, so dots leaves it alone` with
+`fix: dots apply --force <path> (replaces it; move it aside first to keep a
+copy)`; targets inside a skipped folder, `modify_` targets included, are
+skipped with it and counted in one line. Scripts (`run_*`) always run. A
+`modify_` target runs unless it is inside a skipped folder or is a symlink
+pointing outside both repo clones (chezmoi would replace the link with a
+regular file and cut it from the file it points to); that is reported as
+`! <path> is a link to <dest>, outside the dotfiles, so dots leaves it alone`
+with `fix: dots apply --force <path> (replaces the link with a file)`.
 Some targets depend on another target of the same source and are skipped
 while it is skipped (or inside a skipped folder): `~/.gitconfig` (the
 `create_` target) is not created while `~/.config/git/config` is skipped,
-reported as `skip: ~/.gitconfig isn't written while ~/.config/git/config is
-skipped: it would split git config --global writes away from the existing
-~/.config/git/config` (git writes `--global` settings to `~/.gitconfig` when
-it exists, and to the XDG file only when it doesn't).
+reported as `· ~/.gitconfig waits for ~/.config/git/config: it would split
+git config --global writes away from the existing ~/.config/git/config` (git
+writes `--global` settings to `~/.gitconfig` when it exists, and to the XDG
+file only when it doesn't). `dots status` prints each skip as one line
+instead: `skip: <path> exists and isn't managed by dots; move it aside or run
+dots apply --force <path>`, and likewise for the other two.
 dots then applies in two passes, each running `chezmoi apply --force
 --recursive=false <safe targets...>` in chezmoi's status order: first the
 files, folders, links and `modify_` targets of every source (public, then
@@ -126,8 +130,10 @@ files too. `dots init` offers `dots adopt` for a source once its files are
 applied, so a failing script doesn't stop the offer.
 `--force <path>...` applies named targets anyway (on a corp machine it moves
 what is there to `<path>.before-dots` first). `--dry-run` prints the plan (the
-skips, the scripts that would run, and `chezmoi diff` of the safe targets) and
-changes nothing.
+files it would update, the skips, and the setup scripts that would run, named
+without their number and `.sh`) and changes nothing; `-v` adds `chezmoi diff`
+of the safe targets. After a real run the summary line says to open a new
+terminal when a shell file (`~/.zshrc`, `~/.config/zsh/*`) changed.
 
 ### Adopting a skipped config (`dots adopt`)
 
@@ -163,10 +169,11 @@ rename), checks it reads back the same, and only then removes the copies it
 made; if that fails too, it says where both copies are. `--dry-run` runs the
 checks and prints the steps.
 
-Every skip line for a target in that table that is a regular file ends with
-`; to keep its settings: dots adopt <path>`. `dots init` (full profile),
-after each source's safe apply, offers each such skipped target, one
-question per file, defaulting to no: `Adopt <path>? Its contents move to
+Every skip for a target in that table that is a regular file has the fix
+`dots adopt <path> (keeps its settings)` (in `dots status`, the skip line
+ends with `; to keep its settings: dots adopt <path>`). `dots init` (full
+profile), after each source's safe apply, offers each such skipped target,
+one question per file, defaulting to no: `Adopt <path>? Its contents move to
 <local file> and keep working, the managed file takes its place, and a copy
 is kept at <path>.before-dots.` It never adopts under `--yes` or without a
 terminal (it says so and names `dots adopt <path>`); under `--dry-run` it
@@ -221,7 +228,7 @@ is skipped, not created.
 | Command | Flags |
 |---|---|
 | `dots init [user]` | `--profile full\|corp`, `--gui=true\|false` (default: guess), `--yes` (never prompt: accept defaults, allow non-interactive package installs, skip logins), `--no-private`, `--public-remote URL`, `--private-remote URL`, `--dry-run`, `--force` (move a foreign chezmoi config and state aside to `*.before-dots` instead of stopping; see Safe apply) |
-| `dots apply` | `--dry-run`, `--force <path>...`, `--public-only`, `--private-only` |
+| `dots apply` | `--dry-run`, `-v` (name every file; with `--dry-run`, also show each file's changes), `--force <path>...`, `--public-only`, `--private-only` |
 | `dots update` | `--dry-run` |
 | `dots upgrade` | |
 | `dots add <path>` | `--public`, `--private` (skip the question), `--dry-run` |

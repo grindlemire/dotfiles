@@ -2,7 +2,6 @@ package apply
 
 import (
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"sort"
@@ -10,6 +9,7 @@ import (
 
 	"github.com/grindlemire/dotfiles/dot/internal/config"
 	"github.com/grindlemire/dotfiles/dot/internal/fsx"
+	"github.com/grindlemire/dotfiles/dot/internal/ui"
 )
 
 // CorpLink is one file the corp profile links: Source (in the public clone)
@@ -51,79 +51,110 @@ func hasPrefix(s string, prefixes []string) bool {
 	return false
 }
 
-// Corp links the corp files with the safe-apply rule and reports each skip.
-// A target named in force is linked anyway, after moving what is there to
-// <target>.before-dots. It also removes broken links in ~/.config/zsh that
-// point into the clone (files since removed from the repo). It returns the
-// number of skips.
-func Corp(cfg config.Config, dryRun bool, force map[string]bool, out io.Writer) (skips int, err error) {
+// Corp links the corp files with the safe-apply rule and reports each skip,
+// in a Files group. A target named in force is linked anyway, after moving
+// what is there to <target>.before-dots. It also removes broken links in
+// ~/.config/zsh that point into the clone (files since removed from the
+// repo).
+func Corp(cfg config.Config, dryRun bool, force map[string]bool, p *ui.Printer) (Result, error) {
 	if _, err := os.Stat(filepath.Join(cfg.PublicDir, "home")); err != nil {
-		return 0, fmt.Errorf("the public repo isn't cloned at %s; run dots init --profile corp", config.Collapse(cfg.PublicDir))
+		return Result{}, fmt.Errorf("the public repo isn't cloned at %s; run dots init --profile corp", config.Collapse(cfg.PublicDir))
 	}
 	repos := fsx.NewRepos(cfg.RepoDirs()...)
-	verb := map[bool]string{false: "linked", true: "would link"}[dryRun]
-	linked := 0
+	var linked, moved, stale []string
+	type problem struct{ text, fix string }
+	var problems []problem
 	for _, l := range CorpLinks(cfg.PublicDir) {
 		if _, err := os.Stat(l.Source); err != nil {
-			fmt.Fprintf(out, "missing in the repo: %s (not linked)\n", config.Collapse(l.Source))
+			problems = append(problems, problem{config.Collapse(l.Source) + " is missing from the repo, so it isn't linked", "dots update"})
 			continue
 		}
 		res, err := repos.Link(l.Source, l.Target, dryRun)
 		if res == fsx.Skipped && err == nil && force[l.Target] {
-			res, err = forceLink(repos, l, dryRun, out)
+			var m string
+			res, m, err = forceLink(repos, l, dryRun)
+			if m != "" {
+				moved = append(moved, m)
+			}
 		}
+		t := config.Collapse(l.Target)
 		switch {
 		case err != nil:
-			fmt.Fprintf(out, "skip: %s: %v\n", config.Collapse(l.Target), err)
-			skips++
+			problems = append(problems, problem{t + " isn't linked: " + err.Error(), ""})
 		case res == fsx.Skipped:
-			fmt.Fprintln(out, SkipMessage(l.Target))
-			skips++
+			problems = append(problems, problem{t + " is already there and isn't from dots, so dots leaves it alone",
+				"dots apply --force " + t + " (moves it to " + t + ".before-dots first)"})
 		case res == fsx.Linked:
-			fmt.Fprintf(out, "%s %s\n", verb, config.Collapse(l.Target))
-			linked++
+			linked = append(linked, l.Target)
 		}
 	}
 	// Stale links: ours (into a clone) and broken.
 	zdir := filepath.Join(config.Home(), ".config", "zsh")
 	entries, _ := os.ReadDir(zdir)
 	for _, e := range entries {
-		p := filepath.Join(zdir, e.Name())
-		dest, err := fsx.LinkDest(p)
+		path := filepath.Join(zdir, e.Name())
+		dest, err := fsx.LinkDest(path)
 		if err != nil || !repos.Contains(dest) {
 			continue
 		}
-		if _, err := os.Stat(p); err == nil {
+		if _, err := os.Stat(path); err == nil {
 			continue
 		}
-		if dryRun {
-			fmt.Fprintf(out, "would remove stale link %s\n", config.Collapse(p))
-			continue
-		}
-		if err := os.Remove(p); err == nil {
-			fmt.Fprintf(out, "removed stale link %s\n", config.Collapse(p))
+		if dryRun || os.Remove(path) == nil {
+			stale = append(stale, config.Collapse(path))
 		}
 	}
-	if linked == 0 && skips == 0 {
-		fmt.Fprintln(out, "dotfiles: up to date")
+
+	p.Group("Files")
+	done, link, remove := p.OK, "linked", "removed"
+	if dryRun {
+		done, link, remove = p.Info, "would link", "would remove"
 	}
-	return skips, nil
+	var names []string
+	for _, t := range linked {
+		names = append(names, config.Collapse(t))
+	}
+	if len(linked) > 0 {
+		done("%s %d: %s", link, len(linked), ui.List(names, 4))
+	}
+	for _, m := range moved {
+		done("%s", m)
+	}
+	if len(stale) > 0 {
+		done("%s %d stale %s: %s", remove, len(stale), plural(len(stale), "link"), ui.List(stale, 4))
+	}
+	if len(linked)+len(moved)+len(stale)+len(problems) == 0 {
+		p.OK("up to date")
+	}
+	for _, pr := range problems {
+		p.Warn("%s", pr.text)
+		if pr.fix != "" {
+			p.Fix("%s", pr.fix)
+		}
+	}
+	res := Result{}
+	if !dryRun {
+		for _, t := range linked {
+			res.ShellChanged = res.ShellChanged || IsShellFile(t)
+		}
+	}
+	return res, nil
 }
 
 // forceLink moves what is at the target aside, to <target>.before-dots, then
-// links it.
-func forceLink(repos fsx.Repos, l CorpLink, dryRun bool, out io.Writer) (fsx.Result, error) {
+// links it. It returns the line saying what it moved.
+func forceLink(repos fsx.Repos, l CorpLink, dryRun bool) (fsx.Result, string, error) {
 	backup := l.Target + ".before-dots"
 	if _, err := os.Lstat(backup); err == nil {
-		return fsx.Skipped, fmt.Errorf("%s already exists; move it aside first", config.Collapse(backup))
+		return fsx.Skipped, "", fmt.Errorf("%s already exists; move it aside first", config.Collapse(backup))
 	}
+	t, b := config.Collapse(l.Target), config.Collapse(backup)
 	if dryRun {
-		fmt.Fprintf(out, "would move %s to %s\n", config.Collapse(l.Target), config.Collapse(backup))
-		return fsx.Linked, nil
+		return fsx.Linked, "would move " + t + " to " + b, nil
 	}
 	if err := os.Rename(l.Target, backup); err != nil {
-		return fsx.Skipped, err
+		return fsx.Skipped, "", err
 	}
-	fmt.Fprintf(out, "moved %s to %s\n", config.Collapse(l.Target), config.Collapse(backup))
-	return repos.Link(l.Source, l.Target, false)
+	res, err := repos.Link(l.Source, l.Target, false)
+	return res, "moved " + t + " to " + b, err
 }

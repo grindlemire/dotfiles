@@ -15,6 +15,7 @@ import (
 	"github.com/grindlemire/dotfiles/dot/internal/config"
 	"github.com/grindlemire/dotfiles/dot/internal/run"
 	"github.com/grindlemire/dotfiles/dot/internal/run/runtest"
+	"github.com/grindlemire/dotfiles/dot/internal/ui"
 )
 
 const managedGit = `[pull]
@@ -75,7 +76,7 @@ func applyRun(t *testing.T, cfg config.Config, opts apply.Options) string {
 	t.Helper()
 	var out strings.Builder
 	opts.Out = &out
-	if err := apply.Run(cfg, opts); err != nil {
+	if _, err := apply.Run(cfg, opts); err != nil {
 		t.Fatalf("apply: %v\n%s", err, out.String())
 	}
 	return out.String()
@@ -83,7 +84,7 @@ func applyRun(t *testing.T, cfg config.Config, opts apply.Options) string {
 
 func adoptRun(cfg config.Config, dryRun bool, paths ...string) (string, error) {
 	var out strings.Builder
-	err := Run(cfg, paths, dryRun, &out)
+	err := Run(cfg, paths, dryRun, ui.New(&out))
 	return out.String(), err
 }
 
@@ -118,9 +119,9 @@ func TestAdoptGitAndSSH(t *testing.T) {
 	// The safe apply skips both, hints at adopt, and holds ~/.gitconfig back.
 	out := applyRun(t, cfg, apply.Options{})
 	for _, want := range []string{
-		"skip: ~/.config/git/config exists and isn't managed by dots; move it aside or run dots apply --force ~/.config/git/config; to keep its settings: dots adopt ~/.config/git/config\n",
-		"skip: ~/.ssh/config exists and isn't managed by dots; move it aside or run dots apply --force ~/.ssh/config; to keep its settings: dots adopt ~/.ssh/config\n",
-		"skip: ~/.gitconfig isn't written while ~/.config/git/config is skipped: it would split git config --global writes away from the existing ~/.config/git/config\n",
+		"! ~/.config/git/config is already there and isn't from dots, so dots leaves it alone\n              fix: dots adopt ~/.config/git/config (keeps its settings)\n",
+		"! ~/.ssh/config is already there and isn't from dots, so dots leaves it alone\n              fix: dots adopt ~/.ssh/config (keeps its settings)\n",
+		"· ~/.gitconfig waits for ~/.config/git/config: it would split git config --global writes away from the existing ~/.config/git/config\n",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("apply output lacks %q:\n%s", want, out)
@@ -139,9 +140,11 @@ func TestAdoptGitAndSSH(t *testing.T) {
 		t.Fatalf("dry run changed the home folder:\n%s", diffSnap(before, after))
 	}
 	for _, want := range []string{
-		"would adopt ~/.config/git/config:\n  would copy it to ~/.config/git/config.before-dots\n  would move its contents to ~/.config/git/local.gitconfig (mode 0644)",
-		"would create ~/.gitconfig",
-		"would move its contents to ~/.ssh/config.d/00-local.conf (mode 0600): the managed ssh config includes it first",
+		"  Adopt     · would adopt ~/.config/git/config:\n" +
+			"              copy it to ~/.config/git/config.before-dots\n" +
+			"              move its contents to ~/.config/git/local.gitconfig (mode 0644)",
+		"              create ~/.gitconfig\n",
+		"move its contents to ~/.ssh/config.d/00-local.conf (mode 0600): the managed ssh config includes it first",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("dry run output lacks %q:\n%s", want, out)
@@ -152,7 +155,7 @@ func TestAdoptGitAndSSH(t *testing.T) {
 	if err != nil {
 		t.Fatalf("adopt: %v\n%s", err, out)
 	}
-	if !strings.Contains(out, "adopted ~/.config/git/config:\n  its contents are now in ~/.config/git/local.gitconfig") ||
+	if !strings.Contains(out, "  Adopt     ✓ adopted ~/.config/git/config\n              its contents are now in ~/.config/git/local.gitconfig") ||
 		!strings.Contains(out, "the original is kept at ~/.ssh/config.before-dots") {
 		t.Errorf("adopt output:\n%s", out)
 	}
@@ -190,7 +193,7 @@ func TestAdoptGitAndSSH(t *testing.T) {
 	}
 
 	// Nothing is skipped any more.
-	if out := applyRun(t, cfg, apply.Options{}); strings.Contains(out, "skip:") {
+	if out := applyRun(t, cfg, apply.Options{}); strings.Contains(out, "leaves it alone") {
 		t.Errorf("apply after adopt still skips:\n%s", out)
 	}
 }
@@ -204,7 +207,7 @@ func TestAdoptRefusals(t *testing.T) {
 		t.Helper()
 		before := snapshot(t, home)
 		out, err := adoptRun(cfg, false, path)
-		if err == nil || !strings.Contains(out, "not adopted: "+want) {
+		if err == nil || !strings.Contains(out, "! not adopted: "+want) {
 			t.Errorf("adopt %s: err %v; output lacks %q:\n%s", path, err, want, out)
 		}
 		if after := snapshot(t, home); !reflect.DeepEqual(before, after) {
@@ -250,7 +253,7 @@ func TestAdoptRestoresOnFailure(t *testing.T) {
 
 	before := snapshot(t, home)
 	out, err := adoptRun(cfg, false, "~/.config/git/config")
-	if err == nil || !strings.Contains(out, "not adopted: applying ~/.config/git/config failed, so it was put back as it was") {
+	if err == nil || !strings.Contains(out, "✗ not adopted: applying ~/.config/git/config failed, so it was put back as it was") {
 		t.Errorf("err %v, output:\n%s", err, out)
 	}
 	if after := snapshot(t, home); !reflect.DeepEqual(before, after) {

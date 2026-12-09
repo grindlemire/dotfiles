@@ -13,6 +13,7 @@ import (
 
 	"github.com/grindlemire/dotfiles/dot/internal/config"
 	"github.com/grindlemire/dotfiles/dot/internal/run"
+	"github.com/grindlemire/dotfiles/dot/internal/ui"
 )
 
 // TestApplyWithChezmoi runs the safe apply against a real chezmoi binary
@@ -58,12 +59,13 @@ gui = {{ $gui }}
 		t.Helper()
 		var out strings.Builder
 		opts.Out = &out
-		if err := Run(cfg, opts); err != nil {
+		if _, err := Run(cfg, opts); err != nil {
 			t.Fatalf("Run: %v\n%s", err, out.String())
 		}
 		return out.String()
 	}
-	skipLine := "skip: ~/.plainrc exists and isn't managed by dots; move it aside or run dots apply --force ~/.plainrc"
+	skipLine := "! ~/.plainrc is already there and isn't from dots, so dots leaves it alone\n" +
+		"              fix: dots apply --force ~/.plainrc (replaces it; move it aside first to keep a copy)\n"
 
 	// --dry-run changes nothing.
 	before := snapshot(t, home)
@@ -71,8 +73,13 @@ gui = {{ $gui }}
 	if after := snapshot(t, home); !reflect.DeepEqual(before, after) {
 		t.Fatalf("dry run changed the home folder:\n%s", diffSnap(before, after))
 	}
-	if !strings.Contains(out, skipLine) || !strings.Contains(out, "would run: ~/setup.sh") || !strings.Contains(out, "diff --git") {
+	if !strings.Contains(out, skipLine) || !strings.Contains(out, "Setup     · would run 1 setup step: setup\n") ||
+		!strings.Contains(out, "Files     · would update ") || strings.Contains(out, "diff --git") {
 		t.Errorf("dry run output missing the plan:\n%s", out)
+	}
+	// -v adds each file's changes.
+	if out := apply(Options{DryRun: true, Verbose: true}); !strings.Contains(out, "diff --git") {
+		t.Errorf("verbose dry run shows no changes:\n%s", out)
 	}
 
 	// Fresh apply.
@@ -80,7 +87,7 @@ gui = {{ $gui }}
 	if !strings.Contains(out, skipLine) {
 		t.Errorf("no skip message:\n%s", out)
 	}
-	if !strings.Contains(out, "dotfiles-private: not cloned") {
+	if !strings.Contains(out, "dotfiles-private isn't cloned") {
 		t.Errorf("missing private clone not reported:\n%s", out)
 	}
 	linkTo := func(target, source string) {
@@ -105,17 +112,17 @@ gui = {{ $gui }}
 	if after := snapshot(t, home); !reflect.DeepEqual(before, after) {
 		t.Errorf("second apply changed the home folder:\n%s", diffSnap(before, after))
 	}
-	if !strings.Contains(out, "dotfiles: up to date") || strings.Contains(out, "applied") {
+	if strings.Contains(out, "updated") {
 		t.Errorf("second apply output:\n%s", out)
 	}
-	if strings.Count(out, "skip:") != 1 {
+	if strings.Count(out, "leaves it alone") != 1 {
 		t.Errorf("second apply should repeat only the one skip:\n%s", out)
 	}
 
 	// --force applies the skipped target.
 	out = apply(Options{Force: []string{"~/.plainrc"}})
 	linkTo(".plainrc", "dot_plainrc")
-	if strings.Contains(out, "skip:") {
+	if strings.Contains(out, "leaves it alone") {
 		t.Errorf("forced apply still skipped:\n%s", out)
 	}
 }
@@ -196,7 +203,7 @@ func applyOut(t *testing.T, cfg config.Config, opts Options) string {
 	t.Helper()
 	var out strings.Builder
 	opts.Out = &out
-	if err := Run(cfg, opts); err != nil {
+	if _, err := Run(cfg, opts); err != nil {
 		t.Fatalf("Run: %v\n%s", err, out.String())
 	}
 	return out.String()
@@ -241,8 +248,9 @@ func TestApplyLeavesUserLinks(t *testing.T) {
 	}
 
 	out := applyOut(t, cfg, Options{})
-	linkSkip := "skip: ~/.shared.json is a link to ~/Dropbox/shared.json, outside the dotfiles; dots apply --force ~/.shared.json would replace the link with a file"
-	for _, want := range []string{linkSkip, SkipMessage(filepath.Join(home, ".claude")), "also skipped 2 target(s)"} {
+	linkSkip := "! ~/.shared.json is a link to ~/Dropbox/shared.json, outside the dotfiles, so dots leaves it alone\n" +
+		"              fix: dots apply --force ~/.shared.json (replaces the link with a file)\n"
+	for _, want := range []string{linkSkip, OwnFileSkip(filepath.Join(home, ".claude")).Text, "· 2 more files inside the folders above"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("output lacks %q:\n%s", want, out)
 		}
@@ -343,7 +351,7 @@ func TestForeignChezmoi(t *testing.T) {
 		t.Fatalf("expected the other setup's record for ~/.zshrc: %v %v", written, err)
 	}
 	out := applyOut(t, cfg, Options{})
-	if !strings.Contains(out, SkipMessage(filepath.Join(home, ".zshrc"))) {
+	if !strings.Contains(out, OwnFileSkip(filepath.Join(home, ".zshrc")).Text) {
 		t.Errorf("~/.zshrc not skipped:\n%s", out)
 	}
 	readIs(t, filepath.Join(home, ".zshrc"), "from the other setup\nmine\n")
@@ -353,7 +361,7 @@ func TestForeignChezmoi(t *testing.T) {
 	// earlier copy.
 	state := config.PublicChezmoiState()
 	var out2 strings.Builder
-	if err := MovePublicChezmoiAside(false, &out2); err != nil {
+	if err := MovePublicChezmoiAside(false, ui.New(&out2)); err != nil {
 		t.Fatal(err)
 	}
 	for _, p := range []string{chezmoiToml, state} {
@@ -365,7 +373,7 @@ func TestForeignChezmoi(t *testing.T) {
 		}
 	}
 	write(t, chezmoiToml, "x = 1\n")
-	if err := MovePublicChezmoiAside(false, &out2); err == nil {
+	if err := MovePublicChezmoiAside(false, ui.New(&out2)); err == nil {
 		t.Error("moved over an earlier .before-dots")
 	}
 	readIs(t, chezmoiToml, "x = 1\n")
@@ -397,8 +405,7 @@ func TestScriptsRunAfterAllFiles(t *testing.T) {
 	}
 	out := applyOut(t, cfg, Options{})
 	readIs(t, filepath.Join(home, ".seen"), "private=1\n")
-	files, scripts := strings.Index(out, "dotfiles-private: applied 1 change"), strings.Index(out, "dotfiles: ran 1 script")
-	if files < 0 || scripts < 0 || files > scripts {
-		t.Errorf("want the private files, then the public script:\n%s", out)
+	if !strings.Contains(out, "Files     ✓ 1 updated: ~/.private-tool.toml\n") {
+		t.Errorf("want the private file updated:\n%s", out)
 	}
 }
