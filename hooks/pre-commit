@@ -3,7 +3,7 @@
 # public repo. The terms live in ~/dotfiles-private/denylist, one extended
 # regex per line (case-insensitive; # starts a comment), because the list
 # itself names things this repo must not. Without that file the check is
-# skipped. ~/dotfiles-private/install.sh points core.hooksPath here.
+# skipped. dots init points core.hooksPath here.
 set -euo pipefail
 
 # With dots installed, its check covers this leak check plus a secret scan and

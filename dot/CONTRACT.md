@@ -405,13 +405,13 @@ differences are handled at run time.
 - Placement: under `home/`, names follow chezmoi conventions and templates
   parse; outside `home/`, files sit only in allowed top-level folders
   (public: `dot`, `skills`, `writing`, `scripts`, `hooks`, `docs`, `.github`,
-  `completions`, `test`, `vscode`, `zed`, plus top-level `AGENTS.md`,
-  `README.md`, `.chezmoiroot`, `.gitignore`, `.goreleaser.yaml`, and legacy
-  files until migration; private: `profiles`,
+  `completions`, `test`, `vscode`, `zed`, `ghostty/config`,
+  `claude/statusline.sh`, plus top-level `AGENTS.md`, `README.md`,
+  `.chezmoiroot`, `.gitignore`, `.goreleaser.yaml`; private: `profiles`,
   `docs`, plus `denylist`, `repos.conf`, `dot.toml`, `AGENTS.md`, `README.md`,
-  `.chezmoiroot` and legacy files); no target is managed by
+  `.chezmoiroot` and the paths its `dot.toml` allows); no target is managed by
   both sources.
-  - The private repo's legacy paths are listed in its own `dot.toml`, so
+  - The private repo's other paths are listed in its own `dot.toml`, so
     the public program never names them:
     `[check]` / `allow = ["path/", "file", ...]` (a path allows itself and
     everything below it).
@@ -438,15 +438,3 @@ differences are handled at run time.
 - `hooks/pre-commit` runs `dots check --staged` when `dots` is on PATH and
   `dots version` answers `dots <version>`, and falls back to the shell leak
   check otherwise.
-
-## Legacy files (kept until migration, then removed)
-
-Public: `zshrc.sh`, `zprofile.sh`, `macbook.sh`, `docker.sh`, `virtualenv.sh`,
-`worktree.sh`, `bootstrap.sh`, `mise/config.toml`, `skills/install.sh`,
-`ghostty/config`, `claude/statusline.sh`, `scripts/ensure-ssh-agent`.
-Private: listed in the private repo's AGENTS.md (they are not named here).
-
-They must keep working unchanged: the live machines still link to them. New
-files may symlink to legacy content (for example a chezmoi `symlink_` entry
-pointing at `skills/<name>`) rather than copy it, as long as the legacy path
-stays valid.

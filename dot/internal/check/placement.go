@@ -21,18 +21,14 @@ const SourceRoot = "home"
 var (
 	publicAllowed = []string{
 		SourceRoot, "dot", "skills", "writing", "scripts", "hooks", "docs", ".github",
-		"completions", "test", "vscode", "zed",
+		"completions", "test", "vscode", "zed", "ghostty/config", "claude/statusline.sh",
 		"AGENTS.md", "README.md", ".chezmoiroot", ".gitignore", ".goreleaser.yaml",
-		// legacy, until migration
-		"zshrc.sh", "zprofile.sh", "macbook.sh", "docker.sh", "virtualenv.sh",
-		"worktree.sh", "bootstrap.sh", "mise/config.toml", "ghostty/config",
-		"claude/statusline.sh",
 	}
 	privateAllowed = []string{
 		SourceRoot, "profiles", "docs",
 		"denylist", "repos.conf", "dot.toml", "AGENTS.md", "README.md", ".chezmoiroot",
-		// legacy files are listed in the private repo's dot.toml ([check]
-		// allow), so this public program never names them
+		// anything else is listed in the private repo's
+		// dot.toml ([check] allow), so this public program never names it
 	}
 )
 

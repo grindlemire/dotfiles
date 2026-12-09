@@ -36,9 +36,6 @@ made-up names (`acme`, `box1`, `example.com`) in examples, tests and comments.
 - `dot/`: the Go program `dots`; `CONTRACT.md` there is the interface
   between it and `home/` (include points, data keys, the corp file list).
   Change it in the same review as anything that depends on it.
-- Top-level legacy files (`zshrc.sh`, `bootstrap.sh`, `skills/install.sh`,
-  ...) stay byte-for-byte unchanged until migration ends: live machines link
-  to them.
 
 The private repo fills include points this repo owns: `~/.config/git/private.gitconfig`,
 `~/.ssh/config.d/*.conf`, `~/.config/zsh/private.zsh`,

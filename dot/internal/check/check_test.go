@@ -373,7 +373,7 @@ allow = ["nor this"]
 
 func TestAllowedPath(t *testing.T) {
 	for p, want := range map[string]bool{
-		"dot/go.mod": true, "home/dot_x": true, "README.md": true, "mise/config.toml": true,
+		"dot/go.mod": true, "home/dot_x": true, "README.md": true, "mise/config.toml": false, "zshrc.sh": false,
 		"mise/other.toml": false, ".DS_Store": false, "dotx": false, "skills/a/SKILL.md": true,
 		"claude/statusline.sh": true, "claude/other": false,
 	} {

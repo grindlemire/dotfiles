@@ -4,9 +4,6 @@ Red="\033[0;31m"
 Green='\033[0;32m'
 Color_Off='\033[0m'
 
-# Ensure ssh-agent is running for git operations
-. ensure-ssh-agent > /dev/null 2>&1
-
 create_pr=false
 target_branch=""
 

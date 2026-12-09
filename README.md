@@ -7,6 +7,15 @@ Rules for changing anything are in [AGENTS.md](AGENTS.md).
 
 ## Start
 
+Until dots has a release, build it from a clone (needs git and Go):
+
+```bash
+git clone https://gitstack.sh/grindlemire/dotfiles.git ~/dotfiles
+cd ~/dotfiles/dot && go install ./cmd/dots   # into ~/go/bin
+```
+
+Then:
+
 ```bash
 dots init                 # this repo, then the private one if you have access
 dots init --no-private    # this repo only
@@ -53,10 +62,3 @@ versions), `dots doctor` (what's broken or behind).
 - `cc`: Claude Code in auto mode (`cc -s` for prompts)
 - docker (`dssh`, `dlog`, `dcup`, ...), `venv3`, `extract`, `killport`, `myip`
 - vi mode with emacs `^R`/`^A`/`^E`, shared history, prefix search on ↑/↓
-
-## Legacy
-
-`zshrc.sh`, `zprofile.sh`, `macbook.sh`, `docker.sh`, `virtualenv.sh`,
-`worktree.sh`, `bootstrap.sh`, `mise/config.toml`, `skills/install.sh` and
-`scripts/ensure-ssh-agent` are the old setup, used by machines not yet on `dots`.
-They stay unchanged until every machine has moved, then go away.
