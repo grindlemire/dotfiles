@@ -8,18 +8,24 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/grindlemire/dotfiles/dot/internal/apply"
 	"github.com/grindlemire/dotfiles/dot/internal/config"
 	"github.com/grindlemire/dotfiles/dot/internal/fsx"
 	"github.com/grindlemire/dotfiles/dot/internal/run"
+	"github.com/grindlemire/dotfiles/dot/internal/ui"
 )
+
+// maxNamed is how many files or steps a line names before counting the rest.
+const maxNamed = 5
 
 // Main runs the command with the arguments after its name and returns the
 // process exit code.
 func Main(args []string) int {
 	fs := flag.NewFlagSet("dots status", flag.ContinueOnError)
+	fs.Usage = func() { fmt.Fprintln(os.Stderr, "usage: dots status") }
 	if err := fs.Parse(args); err != nil {
 		if err == flag.ErrHelp {
 			return 0
@@ -43,88 +49,148 @@ func Main(args []string) int {
 
 // Print writes the report and returns false if something couldn't be read.
 func Print(cfg config.Config, out io.Writer) bool {
+	p := ui.New(out)
 	ok := true
 	repos := fsx.NewRepos(cfg.RepoDirs()...)
 	for _, repo := range cfg.Repos() {
-		label := fmt.Sprintf("%s (%s)", repo.Name, config.Collapse(repo.Dir))
+		p.Group(label(repo))
 		if !run.IsRepo(repo.Dir) {
-			fmt.Fprintf(out, "%s: not cloned\n\n", label)
+			p.Warn("not cloned at %s", config.Collapse(repo.Dir))
+			p.Fix("dots init")
 			continue
 		}
-		dirty, err := run.Dirty(repo.Dir)
-		switch {
-		case err != nil:
-			fmt.Fprintf(out, "%s: git status failed: %v\n", label, err)
+		if !printDirty(p, repo) {
 			ok = false
-		case dirty == "":
-			fmt.Fprintf(out, "%s: no uncommitted changes\n", label)
-		default:
-			fmt.Fprintf(out, "%s: uncommitted changes:\n%s\n", label, indent(dirty))
 		}
 		if cfg.Profile == "corp" {
-			printCorp(cfg, out)
-			fmt.Fprintln(out)
+			printCorp(p, cfg)
 			continue
 		}
 		c := apply.NewChezmoi(cfg, repo, false)
 		if err := c.Ready(); err != nil {
-			fmt.Fprintf(out, "%s chezmoi: %v\n\n", repo.Name, err)
+			p.Warn("not set up on this machine yet")
+			p.Fix("dots init")
 			continue
 		}
-		st, err := c.Status()
-		var plan *apply.Plan
-		if err == nil {
-			plan, err = apply.MakePlan(c, repos, nil)
-		}
+		plan, err := apply.MakePlan(c, repos, nil)
 		if err != nil {
-			fmt.Fprintf(out, "%s chezmoi: status failed: %v\n", repo.Name, err)
+			p.Fail("couldn't work out what dots apply would change")
+			p.Detail("%v", err)
 			ok = false
-		} else {
-			printPlan(out, repo.Name, st, plan)
+			continue
 		}
-		fmt.Fprintln(out)
+		printPlan(p, plan)
 	}
+	p.Summary("")
 	return ok
 }
 
-// printPlan splits chezmoi's status the way dots apply does: what it would
-// change, and what it skips (with the reason and, for a config dots adopt
-// can take over, the adopt hint).
-func printPlan(out io.Writer, name string, status []apply.StatusLine, plan *apply.Plan) {
-	held := map[string]bool{}
-	for _, t := range plan.Skips {
-		held[t] = true
+// label is the group label for a repo.
+func label(r config.Repo) string {
+	if r.Private {
+		return "Private"
 	}
-	for _, t := range plan.Hidden {
-		held[t] = true
+	return "Public"
+}
+
+// printDirty reports the repo's uncommitted changes; false when git failed.
+func printDirty(p *ui.Printer, repo config.Repo) bool {
+	dirty, err := run.Dirty(repo.Dir)
+	switch {
+	case err != nil:
+		p.Fail("couldn't read the repo at %s", config.Collapse(repo.Dir))
+		p.Detail("%v", err)
+		return false
+	case dirty == "":
+		p.OK("nothing uncommitted")
+		return true
 	}
-	var changes []string
-	for _, st := range status {
-		if !held[st.Target] {
-			changes = append(changes, fmt.Sprintf("%c%c %s", st.Last, st.Next, config.Collapse(st.Target)))
+	var files []string
+	for _, l := range strings.Split(dirty, "\n") {
+		if f := strings.TrimSpace(l); len(f) > 3 {
+			files = append(files, strings.TrimSpace(f[2:]))
 		}
 	}
-	if len(changes) == 0 {
-		fmt.Fprintf(out, "%s chezmoi: nothing to apply\n", name)
-	} else {
-		fmt.Fprintf(out, "%s chezmoi: dots apply would change (first column: changed since chezmoi wrote it; second: what apply does):\n%s\n",
-			name, indent(strings.Join(changes, "\n")))
+	p.Warn("%s uncommitted in %s: %s", count(len(files), "file", "files"), config.Collapse(repo.Dir), ui.List(files, maxNamed))
+	return true
+}
+
+// printPlan reports what dots apply would do, the way dots apply decides it:
+// the files it changes, the setup steps it runs, and the targets it leaves
+// alone (each with how to take it over).
+func printPlan(p *ui.Printer, plan *apply.Plan) {
+	var files, steps []string
+	for _, s := range plan.Steps {
+		if s.Kind == apply.KindScript {
+			steps = append(steps, stepName(s.Target))
+		} else {
+			files = append(files, config.Collapse(s.Target))
+		}
 	}
-	if len(plan.Skips) == 0 {
+	if len(files) == 0 && len(steps) == 0 && len(plan.Skips) == 0 {
+		p.Info("nothing for dots apply to do")
 		return
 	}
-	var skips []string
+	if len(files) > 0 {
+		p.Info("%s change on the next dots apply: %s", count(len(files), "file", "files"), ui.List(files, maxNamed))
+	}
+	if len(steps) > 0 {
+		p.Info("%s run on the next dots apply: %s", count(len(steps), "setup step", "setup steps"), ui.List(steps, maxNamed))
+	}
 	for _, t := range plan.Skips {
-		skips = append(skips, plan.SkipLine(t))
+		printSkip(p, plan, t)
 	}
-	if len(plan.Hidden) > 0 {
-		skips = append(skips, fmt.Sprintf("also skipped: %d target(s) inside the skipped folders above", len(plan.Hidden)))
+	if n := len(plan.Hidden); n > 0 {
+		p.Info("%s inside those left alone too", count(n, "file", "files"))
 	}
-	fmt.Fprintf(out, "%s chezmoi: dots apply skips:\n%s\n", name, indent(strings.Join(skips, "\n")))
+}
+
+// printSkip says why dots apply leaves a target alone and how to take it
+// over.
+func printSkip(p *ui.Printer, plan *apply.Plan, target string) {
+	t := config.Collapse(target)
+	if on, ok := plan.Blocked[target]; ok {
+		p.Warn("%s waits until dots manages %s", t, config.Collapse(on))
+		return
+	}
+	reason, hasReason := plan.Reasons[target]
+	switch {
+	case hasReason && reason == apply.AdoptSkipMessage(target):
+		p.Warn("%s was here before dots, so dots leaves it alone", t)
+		p.Fix("dots adopt %s", t)
+	case hasReason:
+		p.Warn("%s links outside the dotfiles, so dots leaves it alone", t)
+		p.Detail("dots apply --force %s would replace the link with a file", t)
+	default:
+		p.Warn("%s was here before dots, so dots leaves it alone", t)
+		p.Fix("dots apply --force %s", t)
+		p.Detail("that replaces it; to keep it, move it aside first")
+	}
+}
+
+// stepName turns a setup script's target (~/40-claude.sh) into what it sets
+// up (Claude).
+func stepName(target string) string {
+	n := strings.TrimSuffix(filepath.Base(target), filepath.Ext(target))
+	n = strings.TrimLeft(n, "0123456789")
+	n = strings.TrimPrefix(n, "-")
+	if friendly, ok := stepNames[n]; ok {
+		return friendly
+	}
+	return strings.ReplaceAll(n, "-", " ")
+}
+
+// stepNames are the public repo's setup scripts by what they set up.
+var stepNames = map[string]string{
+	"packages":        "packages",
+	"mise":            "tools",
+	"macos":           "macOS settings",
+	"claude":          "Claude",
+	"skills-disabled": "skills",
 }
 
 // printCorp reports corp links that aren't in place.
-func printCorp(cfg config.Config, out io.Writer) {
+func printCorp(p *ui.Printer, cfg config.Config) {
 	repos := fsx.NewRepos(cfg.RepoDirs()...)
 	var missing []string
 	for _, l := range apply.CorpLinks(cfg.PublicDir) {
@@ -133,16 +199,16 @@ func printCorp(cfg config.Config, out io.Writer) {
 		}
 	}
 	if len(missing) == 0 {
-		fmt.Fprintln(out, "corp links: all in place")
+		p.OK("every link in place")
 		return
 	}
-	fmt.Fprintf(out, "corp links not in place (dots apply links what is safe):\n%s\n", indent(strings.Join(missing, "\n")))
+	p.Warn("%s not in place: %s", count(len(missing), "link", "links"), ui.List(missing, maxNamed))
+	p.Fix("dots apply")
 }
 
-func indent(s string) string {
-	lines := strings.Split(s, "\n")
-	for i, l := range lines {
-		lines[i] = "  " + l
+func count(n int, one, many string) string {
+	if n == 1 {
+		return "1 " + one
 	}
-	return strings.Join(lines, "\n")
+	return fmt.Sprintf("%d %s", n, many)
 }
