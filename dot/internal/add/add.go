@@ -18,6 +18,7 @@ import (
 	"github.com/grindlemire/dotfiles/dot/internal/check"
 	"github.com/grindlemire/dotfiles/dot/internal/config"
 	"github.com/grindlemire/dotfiles/dot/internal/run"
+	"github.com/grindlemire/dotfiles/dot/internal/ui"
 )
 
 const usage = `usage: dots add <path> [--public | --private] [--dry-run]
@@ -184,6 +185,7 @@ func exists(p string) bool { _, err := os.Stat(p); return err == nil }
 func Add(env Env, o Options) error {
 	in := bufio.NewReader(env.In)
 	w := env.Out
+	p := ui.New(w)
 	home := filepath.Clean(env.Home)
 
 	// the target: inside $HOME, present, not in either repo
@@ -214,7 +216,8 @@ func Add(env Env, o Options) error {
 	// already managed?
 	chezmoi, chezmoiErr := env.LookPath("chezmoi")
 	if chezmoiErr != nil {
-		fmt.Fprintln(w, "note: chezmoi isn't installed, so the already-managed check only reads the repos' home/ trees")
+		p.Group("Add")
+		p.Info("dots isn't set up here yet, so only the repos' files show what's already managed")
 	}
 	for _, r := range []repo{pub, priv} {
 		if !exists(filepath.Join(r.dir, check.SourceRoot)) {
@@ -255,20 +258,20 @@ func Add(env Env, o Options) error {
 	applyCmd := append(append([]string{}, r.args...), "apply", "--force", target)
 
 	if o.DryRun {
-		fmt.Fprintf(w, "dry run: would add %s to the %s repo:\n", tilde, r.name)
-		fmt.Fprintf(w, "  %s\n", shellJoin(append([]string{"chezmoi"}, addCmd...)))
+		p.Group("Add")
+		p.Info("dry run: would add %s to the %s repo:", tilde, r.name)
+		p.Detail("copy it into the repo")
 		if where == "private" {
-			fmt.Fprintln(w, "  then ask for new denylist terms and run dots check on the new files (a failure removes the copy)")
+			p.Detail("then ask for new denylist terms and run dots check on the copy (a failure removes it)")
 		} else {
-			fmt.Fprintln(w, "  then run dots check on the new files (a failure removes the copy)")
+			p.Detail("then run dots check on the copy (a failure removes it)")
 		}
-		fmt.Fprintf(w, "  then, if the check passes and the repo copy is byte-identical to %s:\n", tilde)
-		fmt.Fprintf(w, "  %s\n", shellJoin(append([]string{"chezmoi"}, applyCmd...)))
-		fmt.Fprintln(w, "  then offer a review")
+		p.Detail("then, if the check passes and the copy matches %s byte for byte, link %s to it", tilde, tilde)
+		p.Detail("then offer a review")
 		return nil
 	}
 	if chezmoiErr != nil {
-		return errors.New("chezmoi isn't installed; run dots init first")
+		return errors.New("chezmoi isn't installed yet\n  fix: dots init")
 	}
 
 	// place it: copy into the repo, check the copy, and only then turn the
@@ -280,14 +283,16 @@ func Add(env Env, o Options) error {
 	if _, err := env.Run(r.dir, chezmoi, addCmd...); err != nil {
 		return fmt.Errorf("chezmoi add: %v", err)
 	}
-	fmt.Fprintf(w, "added %s to the %s repo\n", tilde, r.name)
+	p.Group("Add")
+	p.OK("copied %s into the %s repo", tilde, r.name)
 	// undo removes what chezmoi add just made in the repo; the original is
 	// never touched
 	undo := func(why error) error {
 		if uerr := rollback(env, chezmoi, r, target, before); uerr != nil {
 			return fmt.Errorf("%v; %s is untouched, but removing the repo copy failed: %v", why, tilde, uerr)
 		}
-		fmt.Fprintf(w, "removed the repo copy of %s; the original is untouched\n", tilde)
+		p.Group("Add")
+		p.Info("removed the repo copy of %s; the original is untouched", tilde)
 		return why
 	}
 
@@ -308,7 +313,8 @@ func Add(env Env, o Options) error {
 			if err := appendTerms(list, tilde, terms); err != nil {
 				return undo(err)
 			}
-			fmt.Fprintf(w, "added %d term(s) to %s\n", len(terms), list)
+			p.Group("Add")
+			p.OK("added %s to the denylist", plural(len(terms), "term", "terms"))
 			files = append(files, "denylist")
 		}
 	}
@@ -320,23 +326,26 @@ func Add(env Env, o Options) error {
 	}
 	if !ok {
 		if len(files) > 0 && files[len(files)-1] == "denylist" {
-			fmt.Fprintf(w, "the new denylist terms stay in %s\n", filepath.Join(priv.dir, "denylist"))
+			p.Group("Add")
+			p.Info("the new denylist terms stay in the private repo")
 		}
-		return undo(fmt.Errorf("dots check failed on the repo copy of %s (see above), so it wasn't added; fix the file and run dots add again", tilde))
+		return undo(fmt.Errorf("dots check failed on the repo copy of %s (see above), so it wasn't added\n  fix the file, then: dots add %s", tilde, tilde))
 	}
 
 	if same {
 		if _, err := env.Run(r.dir, chezmoi, applyCmd...); err != nil {
 			return fmt.Errorf("chezmoi apply: %v", err)
 		}
+		p.Group("Add")
 		if li, err := os.Lstat(target); err == nil && li.Mode()&os.ModeSymlink != 0 {
-			fmt.Fprintf(w, "%s is now a symlink into the repo\n", tilde)
+			p.OK("%s is now a symlink into the repo", tilde)
 		} else {
-			fmt.Fprintf(w, "%s was applied (chezmoi copies rather than links it: a template, private, executable, or symlink mode is off)\n", tilde)
+			p.OK("%s now comes from the repo (as a copy: it's a template, private or executable)", tilde)
 		}
 	} else {
-		fmt.Fprintf(w, "the repo copy differs from %s, so the original is left as it is; compare them, then run: %s\n",
-			tilde, shellJoin(append([]string{"chezmoi"}, applyCmd...)))
+		p.Group("Add")
+		p.Warn("the repo copy differs from %s, so the original is left as it is", tilde)
+		p.Fix("compare them, then: dots apply --force %s", tilde)
 	}
 
 	return offerReview(env, in, r, files, tilde, rel)
@@ -639,18 +648,20 @@ func offerReview(env Env, in *bufio.Reader, r repo, files []string, tilde, rel s
 		cmds = append(cmds, []string{"gs", "review", "create", "-t", msg})
 	}
 
-	fmt.Fprintf(w, "\nTo send this for review, in %s:\n", r.dir)
+	p := ui.New(w)
+	p.Group("Review")
+	p.Info("to send it for review, in %s:", config.Collapse(r.dir))
 	for _, c := range cmds {
-		fmt.Fprintf(w, "  %s\n", shellJoin(c))
+		p.Detail("%s", shellJoin(c))
 	}
 	if !useGS {
-		fmt.Fprintln(w, "  then push the branch and open a pull request")
+		p.Detail("then push the branch and open a pull request")
 		return nil
 	}
-	fmt.Fprint(w, "Run these now? [y/N] ")
+	fmt.Fprint(w, "\n  ? Run these now? [y/N] ")
 	line, _ := in.ReadString('\n')
 	if a := strings.ToLower(strings.TrimSpace(line)); a != "y" && a != "yes" {
-		fmt.Fprintln(w, "not run")
+		p.Info("not run")
 		return nil
 	}
 	for _, c := range cmds {
@@ -747,4 +758,11 @@ func shellJoin(args []string) string {
 		}
 	}
 	return strings.Join(q, " ")
+}
+
+func plural(n int, one, many string) string {
+	if n == 1 {
+		return "1 " + one
+	}
+	return fmt.Sprintf("%d %s", n, many)
 }

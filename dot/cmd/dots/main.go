@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"os"
 	"runtime/debug"
-	"sort"
 
 	"github.com/grindlemire/dotfiles/dot/internal/add"
 	"github.com/grindlemire/dotfiles/dot/internal/adopt"
@@ -66,20 +65,31 @@ type command struct {
 }
 
 var commands = map[string]command{
-	"init":      {initcmd.Main, "set up this machine (public repo, then private, then logins)"},
-	"apply":     {apply.Main, "apply both repos to this machine, never overwriting what dots didn't put there"},
-	"update":    {update.Main, "fetch both repos, apply them and install new tools"},
-	"upgrade":   {upgrade.Main, "upgrade tools pinned to latest"},
-	"add":       {add.Main, "start managing a file, in the public or private repo"},
+	"init":      {initcmd.Main, "set up this machine: the public repo, then the private one, then logins"},
 	"adopt":     {adopt.Main, "take over a git or ssh config that was here before dots, keeping its settings"},
+	"update":    {update.Main, "fetch both repos, apply them and install new tools"},
+	"apply":     {apply.Main, "apply both repos, never overwriting what dots didn't put there"},
+	"status":    {status.Main, "what isn't committed or applied yet, in either repo"},
+	"doctor":    {doctor.Main, "what's broken, signed out or behind"},
+	"upgrade":   {upgrade.Main, "upgrade the tools that follow their latest release"},
+	"add":       {add.Main, "start managing a file, in the public or private repo"},
+	"sec":       {sec.Main, "read secrets from 1Password: Touch ID, your laptop's relay, or the password"},
+	"relay":     {relay.Main, "serve secrets to your other machines over the tailnet (laptop only)"},
 	"check":     {check.Main, "leak check, secret scan and placement check"},
-	"status":    {status.Main, "what changed in either repo and isn't committed or applied"},
-	"unmanaged": {unmanaged.Main, "config in $HOME that neither repo manages"},
-	"doctor":    {doctor.Main, "what is broken, not logged in, or behind"},
-	"behind":    {behind.Main, "say whether this machine's repos are behind (no network)"},
-	"fetch":     {fetch.Main, "fetch both repos (used by the behind reminder)"},
-	"sec":       {sec.Main, "read secrets from 1Password: Touch ID, the laptop relay, or the password"},
-	"relay":     {relay.Main, "serve secrets to your other devices over the tailnet (laptop only)"},
+	"unmanaged": {unmanaged.Main, "config in your home folder that neither repo manages"},
+	"behind":    {behind.Main, "whether this machine's repos are behind (no network)"},
+	"fetch":     {fetch.Main, "fetch both repos (the behind reminder uses it)"},
+}
+
+// groups orders the help: every command in commands, once.
+var groups = []struct {
+	title string
+	names []string
+}{
+	{"Set up", []string{"init", "adopt"}},
+	{"Day to day", []string{"update", "apply", "status", "doctor", "upgrade", "add"}},
+	{"Secrets", []string{"sec", "relay"}},
+	{"Repo tools", []string{"check", "unmanaged", "behind", "fetch", "version"}},
 }
 
 func main() {
@@ -105,14 +115,16 @@ func run(args []string) int {
 }
 
 func usage() {
-	fmt.Fprintln(os.Stderr, "usage: dots <command> [flags]\n\ncommands:")
-	names := make([]string, 0, len(commands))
-	for n := range commands {
-		names = append(names, n)
+	fmt.Fprint(os.Stderr, "dots sets up this machine from your dotfiles repos and keeps it in step.\n\nusage: dots <command> [flags]\n")
+	for _, g := range groups {
+		fmt.Fprintf(os.Stderr, "\n%s\n", g.title)
+		for _, n := range g.names {
+			help := "print the version"
+			if c, ok := commands[n]; ok {
+				help = c.help
+			}
+			fmt.Fprintf(os.Stderr, "  %-10s %s\n", n, help)
+		}
 	}
-	sort.Strings(names)
-	for _, n := range names {
-		fmt.Fprintf(os.Stderr, "  %-10s %s\n", n, commands[n].help)
-	}
-	fmt.Fprintf(os.Stderr, "  %-10s %s\n", "version", "print the version")
+	fmt.Fprint(os.Stderr, "\ndots <command> -h shows a command's flags.\n")
 }

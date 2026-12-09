@@ -24,6 +24,7 @@ import (
 
 	"github.com/grindlemire/dotfiles/dot/internal/config"
 	"github.com/grindlemire/dotfiles/dot/internal/sec"
+	"github.com/grindlemire/dotfiles/dot/internal/ui"
 )
 
 const usage = `usage: dots relay [command]
@@ -83,6 +84,13 @@ func Main(args []string) int {
 func (a *app) errorf(format string, args ...any) int {
 	fmt.Fprintf(a.stderr, "dots relay: "+format+"\n", args...)
 	return 1
+}
+
+// done prints the one line an install or uninstall ends with.
+func (a *app) done(format string, args ...any) {
+	p := ui.New(a.stdout)
+	p.Group("Relay")
+	p.OK(format, args...)
 }
 
 func (a *app) usageErr(msg string) int {
@@ -172,7 +180,7 @@ func (a *app) serve() int {
 	}
 	op := &sec.Op{Bin: "op"}
 	if !op.Available() {
-		fmt.Fprintln(a.stderr, "dots relay: warning: op is not on PATH; reads will fail until it is")
+		fmt.Fprintln(a.stderr, "dots relay: the 1Password CLI isn't installed, so reads fail until it is\n  fix: dots apply")
 	}
 	s := &Server{
 		SelfLogin: self.Login,
@@ -248,7 +256,7 @@ func (a *app) install(force, dry bool) int {
 	}
 	same := exists && bytes.Equal(have, []byte(want))
 	if exists && !same && !force {
-		return a.errorf("%s exists and differs from what dots would write; rerun with --force to replace it", path)
+		return a.errorf("%s is already there and differs from what dots would write\n  to replace it: dots relay install --force", config.Collapse(path))
 	}
 
 	if dry {
@@ -266,7 +274,7 @@ func (a *app) install(force, dry bool) int {
 	}
 
 	if same && a.loaded() {
-		fmt.Fprintf(a.stdout, "dots relay is already installed and loaded (%s)\n", path)
+		a.done("already starts at login")
 		return 0
 	}
 	if exists && !same {
@@ -279,15 +287,14 @@ func (a *app) install(force, dry bool) int {
 		if err := writeFile(path, []byte(want), exists); err != nil {
 			return a.errorf("%v", err)
 		}
-		fmt.Fprintf(a.stdout, "wrote %s\n", path)
 	}
 	if err := os.MkdirAll(filepath.Dir(a.logPath()), 0o755); err != nil {
 		return a.errorf("%v", err)
 	}
 	if out, err := a.launchctl(bootstrap...); err != nil {
-		return a.errorf("launchctl %s: %v: %s", strings.Join(bootstrap, " "), err, strings.TrimSpace(string(out)))
+		return a.errorf("couldn't start the relay: %s", strings.TrimSpace(string(out)))
 	}
-	fmt.Fprintf(a.stdout, "started dots relay at login (logs: %s)\n", a.logPath())
+	a.done("running, and starts at login (log: %s)", config.Collapse(a.logPath()))
 	return 0
 }
 
@@ -316,14 +323,14 @@ func (a *app) uninstall(force, dry bool) int {
 	path := a.plistPath()
 	have, err := os.ReadFile(path)
 	if os.IsNotExist(err) {
-		fmt.Fprintf(a.stdout, "dots relay is not installed (%s does not exist)\n", path)
+		a.done("wasn't set to start at login; nothing to do")
 		return 0
 	}
 	if err != nil {
 		return a.errorf("%v", err)
 	}
 	if !bytes.Contains(have, []byte("<string>"+Label+"</string>")) && !force {
-		return a.errorf("%s doesn't look like the dots relay agent; rerun with --force to remove it", path)
+		return a.errorf("%s doesn't look like the dots relay's\n  to remove it anyway: dots relay uninstall --force", config.Collapse(path))
 	}
 	bootout := []string{"bootout", a.domain() + "/" + Label}
 	if dry {
@@ -332,49 +339,60 @@ func (a *app) uninstall(force, dry bool) int {
 	}
 	if a.loaded() {
 		if out, err := a.launchctl(bootout...); err != nil {
-			return a.errorf("launchctl %s: %v: %s", strings.Join(bootout, " "), err, strings.TrimSpace(string(out)))
+			return a.errorf("couldn't stop the relay: %s", strings.TrimSpace(string(out)))
 		}
 	}
 	if err := os.Remove(path); err != nil {
 		return a.errorf("%v", err)
 	}
-	fmt.Fprintf(a.stdout, "stopped dots relay and removed %s\n", path)
+	a.done("stopped, and won't start at login")
 	return 0
 }
 
 func (a *app) status() int {
 	ctx := context.Background()
 	code := 0
+	fixed := false // the install fix is already printed
+	p := ui.New(a.stdout)
+	p.Group("Relay")
 	addr, self, err := a.listenAddr(ctx)
 	if err != nil {
-		fmt.Fprintf(a.stdout, "address:  unknown (%v)\n", err)
+		p.Fail("can't tell where it would listen")
+		p.Detail("%v", err)
+		code = 1
+	} else if err := sec.NewRelayClient(addr).Health(ctx); err != nil {
+		p.Warn("not running")
+		p.Fix("dots relay install")
+		fixed = true
 		code = 1
 	} else {
-		fmt.Fprintf(a.stdout, "address:  %s (serves %s)\n", addr, self.Login)
-		c := sec.NewRelayClient(addr)
-		if err := c.Health(ctx); err != nil {
-			fmt.Fprintf(a.stdout, "running:  no (%v)\n", err)
-			code = 1
-		} else {
-			fmt.Fprintln(a.stdout, "running:  yes")
-		}
+		p.OK("running at %s, for %s", addr, self.Login)
 	}
 	if a.goos == "darwin" {
+		p.Group("At login")
 		switch _, err := os.Stat(a.plistPath()); {
 		case err != nil:
-			fmt.Fprintln(a.stdout, "launchd:  not installed (dots relay install)")
+			p.Info("doesn't start at login")
+			if !fixed {
+				p.Detail("to start it: dots relay install")
+			}
 		case a.loaded():
-			fmt.Fprintf(a.stdout, "launchd:  installed and loaded (%s)\n", a.plistPath())
+			p.OK("starts at login")
 		default:
-			fmt.Fprintf(a.stdout, "launchd:  installed, not loaded (%s)\n", a.plistPath())
+			p.Warn("set to start at login, but not loaded")
+			if !fixed {
+				p.Fix("dots relay install")
+			}
 		}
 	}
 	if lines := lastLines(a.logPath(), 10); len(lines) > 0 {
-		fmt.Fprintf(a.stdout, "\nlast log lines (%s):\n", a.logPath())
+		p.Group("Recent")
+		p.Info("last requests (%s):", config.Collapse(a.logPath()))
 		for _, l := range lines {
-			fmt.Fprintln(a.stdout, "  "+l)
+			p.Detail("%s", l)
 		}
 	}
+	p.Summary("")
 	return code
 }
 

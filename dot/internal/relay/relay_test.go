@@ -404,7 +404,7 @@ func TestStatus(t *testing.T) {
 		t.Fatalf("exit %d: %s%s", code, ta.out.String(), ta.errb.String())
 	}
 	out := ta.out.String()
-	for _, want := range []string{"address:  127.0.0.1:" + port, "running:  yes", "launchd:  not installed", "host=box1"} {
+	for _, want := range []string{"  Relay     ✓ running at 127.0.0.1:" + port, "  At login  · doesn't start at login", "host=box1"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("status lacks %q:\n%s", want, out)
 		}

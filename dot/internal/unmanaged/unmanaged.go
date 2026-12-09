@@ -15,6 +15,7 @@ import (
 	"github.com/grindlemire/dotfiles/dot/internal/apply"
 	"github.com/grindlemire/dotfiles/dot/internal/config"
 	"github.com/grindlemire/dotfiles/dot/internal/fsx"
+	"github.com/grindlemire/dotfiles/dot/internal/ui"
 )
 
 // Main runs the command with the arguments after its name and returns the
@@ -67,7 +68,7 @@ func Managed(cfg config.Config, errOut io.Writer) (map[string]bool, error) {
 		}
 		out, err := c.Output("managed", "--include", "all", "--path-style", "absolute")
 		if err != nil {
-			fmt.Fprintf(errOut, "%s: %v\n", repo.Name, err)
+			fmt.Fprintf(errOut, "dots unmanaged: couldn't read what the %s repo manages, so it's left out\n", repoWord(repo))
 			continue
 		}
 		read++
@@ -78,9 +79,16 @@ func Managed(cfg config.Config, errOut io.Writer) (map[string]bool, error) {
 		}
 	}
 	if read == 0 {
-		return nil, fmt.Errorf("couldn't read what either source manages")
+		return nil, fmt.Errorf("couldn't read what either repo manages")
 	}
 	return set, nil
+}
+
+func repoWord(r config.Repo) string {
+	if r.Private {
+		return "private"
+	}
+	return "public"
 }
 
 // noise is skipped: caches, history and OS litter, not config.
@@ -141,26 +149,32 @@ func Find(managed map[string]bool) (home, xdg []string) {
 	return scan(h, true), scan(filepath.Join(h, ".config"), false)
 }
 
-// Print writes the report.
+// Print writes the report: each folder's count, then its entries.
 func Print(cfg config.Config, managed map[string]bool, out io.Writer) {
 	home, xdg := Find(managed)
 	repos := fsx.NewRepos(cfg.RepoDirs()...)
-	show := func(title string, paths []string) {
+	p := ui.New(out)
+	show := func(label, where string, paths []string) {
+		p.Group(label)
 		if len(paths) == 0 {
-			fmt.Fprintf(out, "%s: nothing unmanaged\n", title)
+			p.OK("nothing unmanaged in %s", where)
 			return
 		}
-		fmt.Fprintf(out, "%s:\n", title)
-		for _, p := range paths {
+		p.Info("%d in %s that neither repo manages", len(paths), where)
+		for _, path := range paths {
 			note := ""
-			if s, err := repos.Inspect(p); err == nil && (s == fsx.RepoLink || s == fsx.BrokenLink) {
-				if dest, err := fsx.LinkDest(p); err == nil && repos.Contains(dest) {
-					note = "  (link into a repo, from the old install scripts)"
+			if s, err := repos.Inspect(path); err == nil && (s == fsx.RepoLink || s == fsx.BrokenLink) {
+				if dest, err := fsx.LinkDest(path); err == nil && repos.Contains(dest) {
+					note = "  (a link into a repo, left by the old install scripts)"
 				}
 			}
-			fmt.Fprintf(out, "  %s%s\n", config.Collapse(p), note)
+			p.Detail("%s%s", config.Collapse(path), note)
 		}
 	}
-	show("unmanaged in ~", home)
-	show("unmanaged in ~/.config", xdg)
+	show("Home", "~", home)
+	show("Config", "~/.config", xdg)
+	if len(home)+len(xdg) > 0 {
+		p.Blank()
+		fmt.Fprintln(out, "  to manage one: dots add <path>")
+	}
 }
