@@ -12,6 +12,12 @@
 # which a machine gets when it answered yes to "extras". Omarchy owns
 # ~/.config/mise/config.toml.
 
+[settings]
+# mise skips releases younger than 24h, so a hijacked release is usually
+# pulled before it installs. gs is my own release, so take it the day it
+# ships.
+minimum_release_age_excludes = ["github:alethi-dev/gitstack-releases"]
+
 [settings.go]
 # Leave GOBIN alone so `go install` uses ~/go/bin (set in 00-env.zsh), not
 # the active Go version's bin folder, which isn't on PATH and goes away on a
