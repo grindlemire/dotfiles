@@ -1,0 +1,51 @@
+#!/bin/sh
+# capslock-remap: make Caps Lock act as Escape on macOS (all keyboards).
+#
+# hidutil's key mappings last until reboot, so the LaunchAgent
+# (~/Library/LaunchAgents/com.github.grindlemire.dotfiles.capslock.plist)
+# runs this once at each login, and the macOS setup step runs it on apply.
+# It adds the mapping only when Caps Lock has none, and keeps any other key
+# mappings. Prints one line saying what it did.
+#
+# hidutil prints mappings as a plist-style list with decimal values:
+# Caps Lock is 0x700000039 (30064771129), Escape 0x700000029 (30064771113).
+set -eu
+
+if [ "$(uname -s)" != Darwin ]; then
+  echo "capslock-remap: macOS only" >&2
+  exit 1
+fi
+
+caps=30064771129
+esc=30064771113
+
+current="$(/usr/bin/hidutil property --get UserKeyMapping 2>/dev/null || true)"
+# A real read lists every HID device. Nothing at all means hidutil couldn't
+# see them (a sandbox, say), and setting now would drop any other mappings.
+case "$current" in
+  *UserKeyMapping*) ;;
+  *)
+    echo "capslock-remap: couldn't read the current key mappings" >&2
+    exit 1
+    ;;
+esac
+case "$current" in
+  *"MappingSrc = $caps;"*)
+    echo "Caps Lock already has a key mapping; leaving it"
+    exit 0
+    ;;
+esac
+
+# Keep the existing pairs and add Caps Lock -> Escape. hidutil prints the
+# mapping once per HID device, so keep each pair once.
+pairs="$(printf '%s\n' "$current" | /usr/bin/awk -F' = ' '
+  /MappingSrc/ { s = $2; sub(/;.*/, "", s) }
+  /MappingDst/ { d = $2; sub(/;.*/, "", d) }
+  /}/ {
+    if (s != "" && d != "" && !seen[s "," d]++)
+      printf "{\"HIDKeyboardModifierMappingSrc\":%s,\"HIDKeyboardModifierMappingDst\":%s},", s, d
+    s = ""; d = ""
+  }
+')"
+/usr/bin/hidutil property --set "{\"UserKeyMapping\":[${pairs}{\"HIDKeyboardModifierMappingSrc\":$caps,\"HIDKeyboardModifierMappingDst\":$esc}]}" >/dev/null
+echo "Caps Lock is Escape"

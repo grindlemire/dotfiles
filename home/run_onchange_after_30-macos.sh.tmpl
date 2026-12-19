@@ -1,11 +1,12 @@
 {{- if and (eq .chezmoi.os "darwin") .gui -}}
 #!/usr/bin/env bash
-# macOS keyboard: Caps Lock is Escape. The LaunchAgent
-# (~/Library/LaunchAgents/com.github.grindlemire.dotfiles.capslock.plist)
-# sets it at each login; this sets it now and loads that agent. Both add the
-# mapping only when Caps Lock has none, keeping any other key mappings.
-# Re-runs when this script or the agent changes:
+# macOS keyboard: Caps Lock is Escape. scripts/capslock-remap sets it (only
+# when Caps Lock has no mapping, keeping any other key mappings); the
+# LaunchAgent (~/Library/LaunchAgents/com.github.grindlemire.dotfiles.capslock.plist)
+# runs it at each login, and this runs it now and (re)loads that agent.
+# Re-runs when this script, the agent or capslock-remap changes:
 # {{ include "Library/LaunchAgents/com.github.grindlemire.dotfiles.capslock.plist.tmpl" | sha256sum }}
+# {{ include "../scripts/capslock-remap" | sha256sum }}
 set -euo pipefail
 
 {{ template "ui.sh" . }}
@@ -13,26 +14,25 @@ ui_group macOS
 
 label=com.github.grindlemire.dotfiles.capslock
 plist="$HOME/Library/LaunchAgents/$label.plist"
+remap={{ joinPath .chezmoi.workingTree "scripts/capslock-remap" | quote }}
 
-# hidutil prints the current mapping as a plist-style list with decimal
-# values: Caps Lock is 0x700000039 (30064771129), Escape 0x700000029
-# (30064771113).
-current="$(/usr/bin/hidutil property --get UserKeyMapping 2>/dev/null || true)"
-if grep -q 'MappingSrc = 30064771129;' <<<"$current"; then
-  ui_skip "Caps Lock already has a key mapping; leaving it"
+if msg="$("$remap" 2>&1)"; then
+  case "$msg" in
+    *already*) ui_skip "$msg" ;;
+    *) ui_ok "$msg" ;;
+  esac
 else
-  # Keep the existing pairs and add Caps Lock -> Escape.
-  pairs="$(/usr/bin/awk -F' = ' '
-    /MappingSrc/ { s = $2; sub(/;.*/, "", s) }
-    /MappingDst/ { d = $2; sub(/;.*/, "", d) }
-    /}/ { if (s != "" && d != "") printf "{\"HIDKeyboardModifierMappingSrc\":%s,\"HIDKeyboardModifierMappingDst\":%s},", s, d; s = ""; d = "" }
-  ' <<<"$current")"
-  /usr/bin/hidutil property --set "{\"UserKeyMapping\":[${pairs}{\"HIDKeyboardModifierMappingSrc\":30064771129,\"HIDKeyboardModifierMappingDst\":30064771113}]}" >/dev/null
-  ui_ok "Caps Lock is Escape"
+  ui_warn "couldn't map Caps Lock to Escape"
+  ui_detail "$msg"
 fi
 
-if [ -f "$plist" ] && ! launchctl print "gui/$(id -u)/$label" >/dev/null 2>&1; then
-  if ! ui_quiet launchctl bootstrap "gui/$(id -u)" "$plist"; then
+# Reload the agent so launchd (and Login Items) pick up any change to it.
+if [ -f "$plist" ]; then
+  domain="gui/$(id -u)"
+  if launchctl print "$domain/$label" >/dev/null 2>&1; then
+    launchctl bootout "$domain/$label" >/dev/null 2>&1 || true
+  fi
+  if ! ui_quiet launchctl bootstrap "$domain" "$plist"; then
     ui_warn "couldn't start the Caps Lock agent now; it starts at the next login"
     ui_output
   fi
