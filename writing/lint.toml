@@ -52,6 +52,16 @@ pattern = "\\bfor me\\b"
 message = "\"X for me\" hedge. State the claim and its reason."
 
 [[rule]]
+id = "happy-to"
+pattern = "\\b[Hh]appy to\\b"
+message = "\"Happy to X\" courtesy offer. Fold the point into the ask, or cut it."
+
+[[rule]]
+id = "restate-opener"
+pattern = "\\bI reviewed (it|this|the PR)\\b|\\bhere are (some|my) thoughts\\b"
+message = "Restates what the reader already knows. Start with the first point."
+
+[[rule]]
 id = "pseudo-cleft"
 pattern = "\\bWhat (changes|['’]s left|is left|they['’]re missing|matters) is\\b"
 message = "Pseudo-cleft reveal. State X directly."

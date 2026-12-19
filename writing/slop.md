@@ -128,6 +128,10 @@ each `rewrite:` line into a case it must leave alone, so keep both exact.
   flagged: "Dia isn't a replacement for me, with AI integrations I can't turn off."
   rewrite: "Dia isn't a suitable replacement, with AI integrations you can't turn off."
   lint: for-me
+- **"Happy to X"** as a courtesy offer or concession ("Happy to keep
+  X", "Happy to pair on it"). Fold the point into the ask itself, or cut it.
+  flagged: "Happy to keep `.agents/skills/`."
+  lint: happy-to
 - **"choke points"** for shared limits in a system. Say "bottlenecks for
   growth or reliability".
   flagged: "Choke points: shared pieces that limit growth, or that one failure would take down for every site, and what 2x and 5x growth would test."
@@ -369,6 +373,10 @@ each `rewrite:` line into a case it must leave alone, so keep both exact.
   reviewing, which document they're following) when the context implies it.
   Start with why you're writing.
   flagged: "What I'm reviewing: the client's code and infrastructure definitions (all repos, Terraform, CI and deployment config), following the SOW."
+  A review comment saying the writer reviewed the PR is the same thing.
+  flagged: "Thanks for the PR! I reviewed it and here are some thoughts."
+  rewrite: "Thanks for the PR!"
+  lint: restate-opener
   The same goes for an intro that explains where content came from, its
   caveats, or how to use the page, when the reader can tell.
   flagged: "Drawn from the application and infrastructure repos. They show what the code declares, which may not match what runs. Click any diagram to zoom in."
