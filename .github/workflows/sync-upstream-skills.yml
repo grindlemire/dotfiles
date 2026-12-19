@@ -1,5 +1,15 @@
-# Weekly: re-sync the skills listed in skills/upstream.txt and open (or refresh)
-# a PR when any changed upstream. Nothing lands without review.
+# Weekly: re-sync the skills listed in skills/upstream.txt and, when any
+# changed upstream, open (or refresh) a GitStack review. Nothing lands until
+# it's submitted with `gs submit`.
+#
+# This runs on the GitHub mirror, where nothing can be merged: GitStack is the
+# source of truth. So the job works in a GitStack clone and pushes there, with
+# the GS_TOKEN secret, an agent token (`gs login --agent`).
+#
+# One review on the sync-upstream-skills branch at a time. While it's open,
+# later runs add commits to it; once it has landed (or was abandoned), the
+# next run deletes the branch and starts a new one. The branch belongs to this
+# job: don't put other work on it.
 name: sync upstream skills
 
 on:
@@ -8,28 +18,75 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
-  pull-requests: write
+  contents: read
 
 jobs:
   sync:
     runs-on: ubuntu-latest
+    env:
+      GS_SERVER: https://gitstack.sh
+      GS_TOKEN: ${{ secrets.GS_TOKEN }}
+      REPO: grindlemire/dotfiles
+      BRANCH: sync-upstream-skills
     steps:
-      - uses: actions/checkout@v7
-
-      - name: Sync
+      - name: Install gs
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          {
-            echo "Upstream changes to skills listed in \`skills/upstream.txt\`."
-            echo
-          } > "$RUNNER_TEMP/body.md"
-          SYNC_SUMMARY="$RUNNER_TEMP/summary.md" skills/sync-upstream.sh
-          cat "$RUNNER_TEMP/summary.md" >> "$RUNNER_TEMP/body.md"
+          set -euo pipefail
+          dir="$RUNNER_TEMP/gs"
+          mkdir -p "$dir"
+          cd "$dir"
+          gh release download --repo alethi-dev/gitstack-releases \
+            --pattern 'gitstack_*_linux_amd64.tar.gz' --pattern 'gitstack_*_checksums.txt'
+          sha256sum --check --ignore-missing gitstack_*_checksums.txt
+          tar -xzf gitstack_*_linux_amd64.tar.gz gs
+          echo "$dir" >> "$GITHUB_PATH"
 
-      - uses: peter-evans/create-pull-request@v8
-        with:
-          branch: sync-upstream-skills
-          delete-branch: true
-          commit-message: "skills: sync upstream skills"
-          title: "skills: sync upstream skills"
-          body-path: ${{ runner.temp }}/body.md
+      - name: Sync, then open or refresh the review
+        run: |
+          set -euo pipefail
+          if [ -z "$GS_TOKEN" ]; then
+            echo "::error::the GS_TOKEN secret is missing (see the comment at the top of this workflow)"
+            exit 1
+          fi
+          git config --global user.name "upstream skills sync"
+          git config --global user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          gs clone "$REPO" repo
+          cd repo
+
+          # With a review still open, add to it. Otherwise the branch, if any,
+          # is finished (landed, abandoned, or never reviewed), and this job
+          # owns it: delete it and start a new one from main.
+          if [ "$(gs review list --branch "$BRANCH" --status open --json)" != "[]" ]; then
+            open=true
+            gs switch "$BRANCH"
+            gs sync
+          else
+            open=false
+            if git rev-parse -q --verify "refs/remotes/origin/$BRANCH" >/dev/null; then
+              gs cleanup "$BRANCH" --force
+            fi
+            gs switch -c "$BRANCH"
+          fi
+
+          summary="$RUNNER_TEMP/summary.md"
+          SYNC_SUMMARY="$summary" skills/sync-upstream.sh
+          if [ -z "$(git status --porcelain -- skills)" ]; then
+            echo "nothing changed upstream"
+            exit 0
+          fi
+
+          gs add skills
+          gs commit -m "$(printf 'skills: sync upstream skills\n\n%s' "$(cat "$summary")")"
+          if [ "$open" = true ]; then
+            gs push
+          else
+            {
+              echo "Upstream changes to the skills in \`skills/upstream.txt\`, from the weekly sync job. Land with \`gs submit\`."
+              echo
+              cat "$summary"
+            } > "$RUNNER_TEMP/description.md"
+            gs review create -t "skills: sync upstream skills" --description-file "$RUNNER_TEMP/description.md"
+          fi

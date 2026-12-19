@@ -8,7 +8,7 @@
 # upstream.txt are deleted; directories without a marker are never touched.
 #
 # If SYNC_SUMMARY is set, a Markdown list of upstream commits per changed skill
-# is written there (the weekly GitHub Action uses it as the PR body).
+# is written there (the weekly GitHub Action uses it in the review it opens).
 
 set -euo pipefail
 
