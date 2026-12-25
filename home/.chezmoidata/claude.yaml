@@ -17,7 +17,7 @@ claude:
     - id: gopls-lsp@claude-plugins-official
       enabled: true
     - id: vercel@claude-plugins-official
-      enabled: true
+      enabled: false
 
   # User-scope MCP servers (`claude mcp add --scope user`). `{uid}` in an
   # argument becomes the user's numeric id. A server that needs secrets sets
