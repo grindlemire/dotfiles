@@ -25,7 +25,7 @@ This list is the single source for the verdict names; skills that consume your o
 | **AGREE** | Real problem; the suggested fix is right. | The change: file, exact edit, test to add. |
 | **AGREE-WITH-CHANGES** | Real problem; fix it partially or differently than suggested. | Your fix, same detail as AGREE, and what you dropped from the suggestion. |
 | **DISAGREE** | No real problem, or the fix would make things worse. | The reply to post: one or two sentences citing the code that makes the current behavior correct. |
-| **DEFER** | Real, but out of scope for this change. | Follow-up issue title and body. |
+| **DEFER** | Real, but out of scope for this change. | The problem and its impact in two sentences, so the user can choose: fix it now, file an issue, or drop it. |
 | **DEFER-TO-HUMAN** | Needs a product or ownership call only the human can make. | The question, with the options and your lean. |
 
 ## Process

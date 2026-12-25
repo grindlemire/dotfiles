@@ -43,7 +43,7 @@ Work through the phases in order. Do not skip the reproduction phase even when t
 ### 6. Look under the surface
 
 - Actively hunt for siblings: the same bug class in adjacent components, the same flawed assumption elsewhere, a deeper root problem the symptom hangs off.
-- Scope deliberately. Fix what belongs to this issue; name the rest as follow-up issues rather than growing the PR. State the split and the reasoning in your report and the PR body.
+- Scope deliberately. Fix the issue and any sibling with the same defect in this change. For anything else you find, drop it if nobody would notice, or put it to the user in the phase 7 report with its impact. File an issue only when they say so. State the split and the reasoning in your report and the PR body.
 
 ### 7. Report and confirm with the user (mandatory gate)
 
@@ -51,7 +51,7 @@ Work through the phases in order. Do not skip the reproduction phase even when t
 - The report covers three things in plain language:
   1. **The situation, simply.** What is actually happening and why, in a few sentences a teammate could repeat without reading the code. Include your verdict: real bug, not a bug, intended behavior, or symptom of a deeper problem.
   2. **End-user experience impact.** Who hits this, what it looks like from their side, and how bad it is in practice. "Cosmetic flicker on resize" and "data loss on save" demand different urgency; say which this is.
-  3. **Fix complexity.** The rough size and shape of the change: files touched, risk of regression, what you would deliberately not change, follow-ups you would file. End with your recommended approach.
+  3. **Fix complexity.** The rough size and shape of the change: files touched, risk of regression, what you would deliberately not change, and anything else you found that needs their decision. End with your recommended approach.
 - Then ask. Use AskUserQuestion or a direct question, offering at minimum: proceed with the fix, take a different approach, or do not fix. Do not proceed on silence, and do not treat deadline pressure, a P1 label, autonomous mode, or "fix it end to end" phrasing as implied consent. This checkpoint is the one place this skill mandates blocking on user input.
 - If the verdict is "not a bug", this report is the deliverable; stop here unless the user redirects you.
 - If the user disagrees with the diagnosis, return to phase 3 with their input rather than defending the verdict.
@@ -82,7 +82,7 @@ Work through the phases in order. Do not skip the reproduction phase even when t
 
 ### 12. Summarize
 
-- Lead with the outcome: PR link, CI state. Then: what the root cause was, what the issue got right and wrong, which review findings were applied vs rejected and why, and the named follow-ups. Plain prose, no codenames from your own investigation.
+- Lead with the outcome: PR link, CI state. Then: what the root cause was, what the issue got right and wrong, which review findings were applied vs rejected and why, and anything still waiting on the user's decision. Plain prose, no codenames from your own investigation.
 
 ## Red flags
 
@@ -94,7 +94,7 @@ Work through the phases in order. Do not skip the reproduction phase even when t
 - Accepting "no other functions need changing" without tracing the functions
 - Applying every review finding without the critical-assessment pass
 - A PR body that describes your process instead of the change
-- Growing the PR with adjacent fixes that deserve their own issue
+- Growing the PR with unrelated fixes, or filing follow-up issues the user didn't ask for
 - Skipping the branch/status check after a subagent ran
 
 ## Outcome states
@@ -103,7 +103,7 @@ Work through the phases in order. Do not skip the reproduction phase even when t
 |----------------|--------|
 | Real bug, fix correct | Confirm at the gate, extend with tests, implement, note anything incomplete |
 | Real bug, fix incomplete or wrong | Confirm at the gate, implement the proper fix, explain the divergence in the PR |
-| Real bug, but symptom of deeper problem | Confirm at the gate, fix the root or scope explicitly, file follow-ups |
+| Real bug, but symptom of deeper problem | Confirm at the gate, fix the root, or agree with the user what stays out |
 | Not a bug | Report the evidence; no code change |
 | User declines or redirects at the gate | Stop or adjust per their decision; record the verdict in the summary |
 
