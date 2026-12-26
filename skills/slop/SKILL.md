@@ -61,6 +61,10 @@ A plain comment that names a pattern as slop goes through these steps too.
    `flagged:` and `rewrite:` pair to it. Otherwise add an entry, in the
    section it fits, in the shape the file's header describes. Write the
    rule in your own plain words; Joel's comment stays in the thread.
+   `slop.md` is public. When a line describes a security weakness in a
+   system that isn't public, such as an exposed credential or customer data,
+   or names a client, record a line about an invented system instead, just
+   as specific and with the same pattern.
 2. When a regex catches the pattern with no innocent match, add a rule to
    `lint.toml` and name it in the entry's `lint:` field. Run the new rule
    over Joel's published posts (alethi.dev `content/posts/`, gitstack.sh

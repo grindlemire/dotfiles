@@ -9,7 +9,8 @@ under it are optional:
 
 - `flagged:` a line Joel flagged, exactly as written (repeatable).
 - `rewrite:` the rewrite he accepted, exactly as written. Pairs with the
-  `flagged:` line above it.
+  `flagged:` line above it. A pair the `slop` skill says not to quote uses
+  an invented system instead.
 - `lint:` the id of the `lint.toml` rule that catches it mechanically.
 
 The evals turn each `flagged:` line into a case the check must catch, and
