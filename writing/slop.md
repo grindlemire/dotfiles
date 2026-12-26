@@ -7,8 +7,9 @@ adds and updates entries, in this shape, in the section each one fits.
 An entry is a bullet: the pattern in bold, then the rule. Indented fields
 under it are optional:
 
-- `flagged:` a line Joel flagged, exactly as written (repeatable).
-- `rewrite:` the rewrite he accepted, exactly as written. Pairs with the
+- `flagged:` a line Joel flagged (repeatable). It is exactly as written when
+  its draft is public, and otherwise a made-up line with the same pattern.
+- `rewrite:` the rewrite he accepted, under the same rule. Pairs with the
   `flagged:` line above it.
 - `lint:` the id of the `lint.toml` rule that catches it mechanically.
 

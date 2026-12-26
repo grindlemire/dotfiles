@@ -61,6 +61,11 @@ A plain comment that names a pattern as slop goes through these steps too.
    `flagged:` and `rewrite:` pair to it. Otherwise add an entry, in the
    section it fits, in the shape the file's header describes. Write the
    rule in your own plain words; Joel's comment stays in the thread.
+   `slop.md` is public. Quote a line exactly only when the draft it came
+   from is published or meant to be. For any other draft, such as a report,
+   an email or a message, write a made-up line on another subject that shows
+   the same pattern, and change every name, number, date and technical
+   detail. Rules follow the same limit.
 2. When a regex catches the pattern with no innocent match, add a rule to
    `lint.toml` and name it in the entry's `lint:` field. Run the new rule
    over Joel's published posts (alethi.dev `content/posts/`, gitstack.sh
