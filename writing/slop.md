@@ -29,29 +29,29 @@ each `rewrite:` line into a case it must leave alone, so keep both exact.
 - **"whole"**. Cut it, and rewrite the sentence around the specific thing.
   flagged: "shows the whole problem in one place"
   flagged: "ban the whole tool"
-  flagged: "Restoring one tenant's database means restoring the whole server and copying that database out"
-  rewrite: "To restore one tenant's database, you restore the server, with every tenant on it, to a new server and copy that one database out"
+  flagged: "Moving one branch's catalog means moving the whole library and copying that catalog out"
+  rewrite: "To move one branch's catalog, you export the library's records to a new server and copy that branch's records out"
 - **"in one place"**, **"everything after it"**. Vague totalizers that point
   at nothing. Name the place or the thing.
   lint: totalizer
 - **A vague share of a whole** ("much of the infrastructure", "most of
   the code"). Name the parts, which is also how the reader checks it.
-  flagged: "much of the infrastructure is outside code and changed by hand"
-  rewrite: "The database servers, network and Key Vaults are also outside Terraform, so their settings are in no repo."
+  flagged: "much of the catalog is outside the app and edited by hand"
+  rewrite: "The shelf labels, opening hours and event listings are also outside the app, so their history isn't recorded."
 - **"open"** for unresolved questions. Name the concrete limitation instead
   (see "Sections that argue against the idea").
   flagged: "What's still open"
-  flagged: "The repos don't say, so it's an open question for the team"
-  rewrite: "The repos don't say, so I'll ask the team"
+  flagged: "The notes don't say, so it's an open question for the librarians"
+  rewrite: "The notes don't say, so I'll ask the librarians"
 - **"holds" / "can hold"** for an argument or decision. Say what the reader
   should expect.
   flagged: "why I think that can hold"
 - **"settle"** in any form, for what evidence or a check would decide. Say what it would show.
-  flagged: "This settles what breaks first."
-  flagged: "These settle what breaks first."
-  rewrite: "Metrics for connections, CPU and storage on the shared database server, and for node pool use, would show which limit growth hits first."
-  flagged: "The contract may settle all of this."
-  rewrite: "The code doesn't show who owns the app itself, and the contract may say something different, which makes it the first thing to read."
+  flagged: "This settles which branch opens first."
+  flagged: "These settle which branch opens first."
+  rewrite: "Visitor counts for each branch would show which one needs longer hours first."
+  flagged: "The floor plan may settle all of this."
+  rewrite: "The notes don't show where the new shelves go, and the floor plan may say something different, which makes it the first thing to read."
   lint: settle
 - **"never" / "always"** as rhetoric. Keep them only when literally true of
   a fact ("the reviewers never saw that reasoning").
@@ -67,14 +67,14 @@ each `rewrite:` line into a case it must leave alone, so keep both exact.
   what to do with them ("What to keep").
   flagged: "I realized multi-thousand-line PRs weren't good enough."
   rewrite: "I realized multi-thousand-line PRs weren't leading to sustainable, reliable software."
-  flagged: "The application is built on sound patterns"
-  flagged: "the application code follows good patterns in several places, listed under What is working"
-  rewrite: "Each customer's data sits in its own databases and storage account, and every tenant is built by the same Terraform module."
-  flagged: "Each customer's data is separated and much of the code is sound"
-  flagged: "Several parts are in good shape"
-  rewrite: "Keep these as the platform changes"
-  flagged: "Delivery was slow until last spring and mostly steady since."
-  rewrite: "For six months the vendor delivered about a quarter of its later monthly output, and delivery has been mostly steady since."
+  flagged: "The catalog is built on sound patterns"
+  flagged: "the catalog code follows good patterns in several places, listed under What is working"
+  rewrite: "Each branch keeps its own shelf list, and every list uses the same format."
+  flagged: "Each branch's shelf list is separate and much of the catalog is sound"
+  flagged: "Several shelves are in good shape"
+  rewrite: "Keep these as the library grows"
+  flagged: "Lending was slow until spring and mostly steady since."
+  rewrite: "From January to March the library lent about half as many books as in later months, and lending has been mostly steady since."
 - **Overclaiming superlatives.**
   flagged: "the most trusted machine an organization owns"
   rewrite: "one of the most trusted machines"
@@ -90,10 +90,10 @@ each `rewrite:` line into a case it must leave alone, so keep both exact.
 - **Physical idioms for how software parts relate** ("hang off", "sit on
   top of"). Say what the relationship is.
   flagged: "and its diff, threads, approvals, and merge button all hang off that pair of branches"
-  flagged: "The concerns are in the shared layers under every customer"
-  rewrite: "Most of the problems are in what every customer shares, such as the database server, the ingress controller and the message broker"
-  flagged: "A few shared pieces carry every customer."
-  rewrite: "Every customer depends on a few shared components."
+  flagged: "The delays are in the shared shelves under every branch"
+  rewrite: "Most of the delays are in what every branch shares, such as the book van and the returns desk"
+  flagged: "A few shared vans carry every branch."
+  rewrite: "Every branch depends on a few shared vans."
 - **"part" / "parts"** to refer to the argument's own structure.
   flagged: "I'm building GitStack for this part"
   rewrite: "to address this"
@@ -112,15 +112,15 @@ each `rewrite:` line into a case it must leave alone, so keep both exact.
   they're written, so give the month and year.
   lint: relative-date
 - **Dates and provenance written like a log header**: a day-first date
-  ("18 November 2026"), an ISO date in a sentence ("from 2025-12-01 to
-  2026-11-18"), or the file and commits a claim came from ("at the commits
+  ("4 March 2025"), an ISO date in a sentence ("from 2025-01-06 to
+  2025-03-04"), or the file and commits a claim came from ("at the commits
   pinned in the pins file"). Nobody talks that way. Write the date the way
-  you'd say it ("as it stood on November 18", "between December 2025 and
-  mid-November"), and leave commit lists to the file or table that holds
+  you'd say it ("as it stood on March 4", "between January and early
+  March"), and leave commit lists to the file or table that holds
   them.
-  flagged: "I read every repo at the pinned commits on 18 November 2026, without access to Azure or any running system."
-  flagged: "There were 120 prod tags from 2025-12-01 to 2026-11-18."
-  rewrite: "Production got 120 tags between December 2025 and mid-November 2026."
+  flagged: "I counted every shelf on 4 March 2025, without access to the storeroom."
+  flagged: "There were 30 book sales from 2025-01-06 to 2025-03-04."
+  rewrite: "The library held 30 book sales between January and early March 2025."
   lint: formal-date
 - **"X for me"** as a hedge ("isn't a replacement for me"). State the
   claim and its reason, and let the first person elsewhere in the post
@@ -134,7 +134,7 @@ each `rewrite:` line into a case it must leave alone, so keep both exact.
   lint: happy-to
 - **"choke points"** for shared limits in a system. Say "bottlenecks for
   growth or reliability".
-  flagged: "Choke points: shared pieces that limit growth, or that one failure would take down for every site, and what 2x and 5x growth would test."
+  flagged: "Choke points: shared vans that limit lending, or that one breakdown would stop for every branch."
 - **Announcing how a list is processed** ("ranked", "prioritized",
   "categorized") when the reader doesn't need the method. Name the thing
   and what it gives them.
@@ -149,20 +149,20 @@ each `rewrite:` line into a case it must leave alone, so keep both exact.
   rewrite: "Either way the agent gets root inside the machine and a gated network around it."
   flagged: "What helped most was having the agent build each feature as a stack: a few small reviews in order, each doing one thing."
   rewrite: "I have the agent build each feature as a stack of small reviews that go in order and each do one thing."
-  flagged: "Vendor: what was delivered over time and how much the platform depends on them."
-  flagged: "and in how the platform is run: by hand, from laptops, by very few people."
-  rewrite: "and in how the platform is run, which is by hand, from laptops, by a few people."
-  flagged: "once per worker pod: over a hundred runs of each midnight job today"
+  flagged: "Vans: what they carried over time and how much the branches depend on them."
+  flagged: "and in how the returns desk is run: by hand, from paper slips, by volunteers."
+  rewrite: "and in how the returns desk is run, which is by hand, from paper slips, by volunteers."
+  flagged: "once per branch: a dozen copies of each overdue notice"
   A bold run-in lead ends with a period, not a colon, and the sentence after it stands on its own.
-  flagged: "The product is one Django and React app, deployed once per customer: 60 copies in production."
-  rewrite: "The product is one Django and React app, and production runs 60 copies of it, one per customer."
-  flagged: "**Customer data exposure: one leaked credential can reach every customer.**"
-  rewrite: "**Customer data exposure.** One leaked credential can reach every customer."
-  flagged: "**Load and cost:** connections, CPU and storage on the shared database server, and node pool use."
-  rewrite: "**Load and cost.** Metrics for connections, CPU and storage on the shared database server, and for node pool use, would show which limit growth hits first."
-  rewrite: "once per worker pod, which is over a hundred runs of each midnight job today"
-  flagged: "exist only because of a bug: the entrypoint treats"
-  rewrite: "exist only because of a bug, since the entrypoint treats"
+  flagged: "The catalog is one web app, set up once per branch: 12 copies in use."
+  rewrite: "The catalog is one web app, and the library runs 12 copies of it, one per branch."
+  flagged: "**Lost books: one wrong label can hide a book from every branch.**"
+  rewrite: "**Lost books.** One wrong label can hide a book from every branch."
+  flagged: "**Visits and lending:** visitors, loans and returns at each branch, and van trips."
+  rewrite: "**Visits and lending.** Counts of visitors, loans and returns at each branch would show which one needs another van first."
+  rewrite: "once per branch, which is a dozen copies of each overdue notice"
+  flagged: "exist only because of a typo: the label printer reads"
+  rewrite: "exist only because of a typo, since the label printer reads"
 - **"What changes is X" / "What's left is X" / "What they're missing is X".**
   Pseudo-cleft reveals. Fold into the sentence before or state X directly.
   rewrite: "They just haven't put those pieces together this way yet."
@@ -184,12 +184,12 @@ each `rewrite:` line into a case it must leave alone, so keep both exact.
   flagged: "The box and its delegated identity make that context reachable"
   flagged: "the systems around it decide how much of it reaches the work."
   rewrite: "An agent gives an engineer a lot of leverage, and most organizations waste much of it."
-  flagged: "One failure or one heavy tenant reaches every customer, and growth reaches the database server and the node pools first."
-  rewrite: "If the database server fails, the 50 tenants whose apps use it go down, and if the ingress controller fails, 55 of the 60 do."
-  flagged: "Whether they still work needs a check in the live environment"
-  rewrite: "Someone with live access needs to check whether they still work"
-  flagged: "Isolation inside the BI tool rests on row-level security that only some release paths re-apply, a write-capable DB credential, and one shared secret key"
-  rewrite: "Inside the BI tool, separation between accounts depends on row-level security that only some release paths re-apply."
+  flagged: "One breakdown or one busy branch reaches every reader, and growth reaches the vans and the returns desk first."
+  rewrite: "If the big van breaks down, the 9 branches on its route get no deliveries, and if the small one does, 3 don't."
+  flagged: "Whether they still open needs a check at the branch"
+  rewrite: "Someone at the branch needs to check whether they still open"
+  flagged: "Order on the shelves rests on labels that only some volunteers re-check, a shared stamp, and one paper list"
+  rewrite: "On the shelves, the order of books depends on labels that only some volunteers re-check."
 - **"X follows from Y"** for an idea or rule. It announces a justification
   instead of giving one, and the justification usually isn't needed. Cut it
   and say something the reader can use.
@@ -224,25 +224,25 @@ each `rewrite:` line into a case it must leave alone, so keep both exact.
   flagged: "Why is the laptop such a bad place? Because of what the engineer can do from it."
   rewrite: "An engineer's laptop is one of the most trusted machines an organization owns, since a person with judgment sits in front of it."
   The same goes for opening an answer with a bare verdict ("No.", "Yes.", "It can."): fold it into the sentence that follows.
-  flagged: "Actual load, cost, whether the running environment matches the code, and whether backups restore."
-  rewrite: "The code can't show actual load or cost, whether the running environment matches it, or whether backups restore, and each needs someone with access to check."
-  flagged: "Only partly. 40 of its 52 tenants are in Terraform mode"
-  rewrite: "Only partly, since 40 of its 52 tenants are in Terraform mode"
-  flagged: "Not today. Per-site configuration is split across five places"
-  rewrite: "Not easily, because per-site configuration is split across five places"
+  flagged: "Actual visits, late returns, whether the shelves match the catalog, and whether the spare keys work."
+  rewrite: "The catalog can't show actual visits or late returns, whether the shelves match it, or whether the spare keys work, and each needs someone at the branch to check."
+  flagged: "Only partly. 8 of its 12 branches have the new labels"
+  rewrite: "Only partly, since 8 of its 12 branches have the new labels"
+  flagged: "Not today. Opening hours are split across three notice boards"
+  rewrite: "Not easily, because opening hours are split across three notice boards"
 - **Verbless fragments** standing as sentences ("Cheapest first.", "Four steps, then the ask."). Every sentence needs a subject and a verb, unless the structure requires a label, such as a title, heading, table cell or bold lead.
-  flagged: "Four steps, cheapest first. None needs a decision about the target architecture."
-  rewrite: "The four steps below start with the cheapest, and none of them waits on a decision about the target architecture."
-  flagged: "Cheapest first. None depends on a decision about the target architecture."
+  flagged: "Four steps, cheapest first. None needs a decision about the new building."
+  rewrite: "The four steps below start with the cheapest, and none of them waits on a decision about the new building."
+  flagged: "Cheapest first. None depends on a decision about the new building."
   Telegraphic report openers are the same pattern: a noun phrase with no subject, then a colon and more fragments. Give the sentence a subject and a verb, and say who did what.
-  flagged: "Code-only review of the platform as of 2026-11-18: every repo pinned to a commit, no access to Azure or any running system."
+  flagged: "Shelf count of the library as of 2025-03-04: every branch visited once, no access to the storeroom."
 - **Symmetrical, lyrical sentences** that repeat a noun for rhythm.
   flagged: "the tool is the only place to draw the line, so the line lands on the tool, and the harmless uses get banned along with the dangerous ones"
   rewrite: "The laptop gives a security team no other place to enforce a rule, so they ban the tool outright, harmless uses included."
-  flagged: "The vendor built most of the platform, and the platform depends on it."
-  rewrite: "The vendor built most of the platform, and the client still depends on it for the base code and UI packages."
-  flagged: "a key shared by every tenant reaches every tenant if it leaks"
-  rewrite: "a leaked shared key works in every tenant"
+  flagged: "The volunteers built most of the catalog, and the catalog depends on them."
+  rewrite: "The volunteers built most of the catalog, and the library still depends on them for new labels."
+  flagged: "a key shared by every branch opens every branch if it's lost"
+  rewrite: "a lost shared key opens every branch"
 - **Naming sentences.** Introduce the term in use.
   flagged: "I'll call that machine the box."
   rewrite: "Give the agent its own box."
@@ -251,12 +251,12 @@ each `rewrite:` line into a case it must leave alone, so keep both exact.
   could mean two nouns, name the one you mean.
   flagged: "The reverse also holds"
   flagged: "and organizations handle it differently"
-  flagged: "Each new site adds to that load, and several limits are reached at 5x growth."
-  rewrite: "Each new site adds manual work, and by 5x growth the worker and batch node pools run out of room on declared requests."
-  flagged: "Customer data leaving through bearer links and outside vendors, each of which needs a data agreement"
-  rewrite: "The red edges carry customer data and the dashed ones may, and each vendor that receives it needs a data agreement"
-  flagged: "The integration vendor, top left, is a third-party platform that scripts hand BI tokens to, and the agent prompts name a demo host"
-  rewrite: "The integration vendor, top left, is a third-party platform. Scripts in the client's repos hand it BI tokens, and prompt files in those repos name a demo host"
+  flagged: "Each new branch adds to that load, and several limits are reached by summer."
+  rewrite: "Each new branch adds van trips, and by summer the two vans run out of hours in the day."
+  flagged: "Books leaving through returns boxes and visiting schools, each of which needs a lending form"
+  rewrite: "The red lines carry books and the dashed ones may, and each school that receives them needs a lending form"
+  flagged: "The visiting school, top left, is a borrower that volunteers hand boxes to, and the labels name an old address"
+  rewrite: "The visiting school, top left, is a borrower. Volunteers hand it boxes, and the labels on those boxes name an old address"
 - **Odd metaphors.**
   flagged: "code was how that thinking reached the machine"
   rewrite: "Engineering has always been about thinking clearly and communicating intent, and for most of its history that intent was written in code."
@@ -276,20 +276,20 @@ each `rewrite:` line into a case it must leave alone, so keep both exact.
   rewrite: "are a good start, and engineers have relied on them for a long time."
 - **Comparatives with no comparison** ("weaker controls", "less protected").
   Say what the thing is or where it goes.
-  flagged: "Customer data and credentials sit in places with weaker controls."
-  rewrite: "Credentials are in git, and customer data is copied into logs, error tracking and laptop dumps."
+  flagged: "Rare books and maps sit in rooms with weaker locks."
+  rewrite: "Rare books are on the open shelves, and maps are kept in the staff kitchen."
 - **Vague verbs that have to be decoded** ("has lasted"). Say what is
   measurably true.
-  flagged: "and more of the 2025 work has lasted"
-  rewrite: "and more of the code written in 2025 is still in the codebase"
+  flagged: "and more of the 2019 labels have lasted"
+  rewrite: "and more of the labels printed in 2019 are still on the shelves"
 - **Compressed adjectives** that land on the wrong noun ("the cheapest
   copies" when the fix is cheap, not the copies). Spell out the relation.
   flagged: "Stop the cheapest copies"
   rewrite: "Stop the copies that are easiest to stop"
 - **An assertion right after a disclaimer.** If the sentence before says it
   can't be known, don't state it as fact; hedge it in the same sentence.
-  flagged: "Code can't measure it. Most of the time goes into the manual steps"
-  rewrite: "Commit dates don't show when an apply ran, so code can't measure it, though the manual steps are the likely bulk of the time"
+  flagged: "The catalog can't measure it. Most of the time goes into sorting returns"
+  rewrite: "Loan dates don't show when a book was shelved, so the catalog can't measure it, though sorting returns is the likely bulk of the time"
 
 ## Rhythm
 
@@ -303,12 +303,12 @@ each `rewrite:` line into a case it must leave alone, so keep both exact.
   flagged: "Fix the environment and the agent gets fast. Then the code arrives in volume."
   flagged: "So we built one together."
   rewrite: "My brother [name] is a student in the Scoring Method community, and he and I built TSM Caddie (tsmcaddie.com) because he wanted a faster way to keep his Scorecard and Practice Card than filling them in by hand."
-  flagged: "It rests on a few people."
-  rewrite: "A release is dozens of hand-run steps, and one author made almost every release commit."
+  flagged: "It rests on a few volunteers."
+  rewrite: "A book sale is a day of carrying boxes, and three volunteers ran almost every one."
   flagged: "It is the cheapest fix on the list."
-  rewrite: "Run each tenant's scheduled jobs once instead of once per pod, which is a small change to how Celery beat runs."
-  flagged: "Git measures delivered code. Specs, designs, support and work in the vendor's own repos don't show in it."
-  rewrite: "Git counts only delivered code, so specs, designs, support and work in the vendor's own repos don't show in these numbers."
+  rewrite: "Print each branch's overdue notices once instead of once per desk, which is a small change to how the printer is set up."
+  flagged: "The catalog measures loans. Reading groups, talks, repairs and work in the storeroom don't show in it."
+  rewrite: "The catalog counts only loans, so reading groups, talks, repairs and work in the storeroom don't show in these numbers."
 - **One-line product closers** like "X is built around that." or "Y is
   built for that." A short declarative that lands the product as the
   answer reads as an ad. End on the idea, and when the product comes up,
@@ -323,12 +323,12 @@ each `rewrite:` line into a case it must leave alone, so keep both exact.
   flagged: "a decision they made ten years ago"
   rewrite: "the same kind of decision."
 - **Rule-of-three padding.** Three items only when there are three things.
-  flagged: "that logic cannot be reviewed, tested or rebuilt from code"
-  rewrite: "that mapping exists only inside the engine, so it can't be rebuilt from code"
+  flagged: "that order cannot be checked, copied or rebuilt from the catalog"
+  rewrite: "that order exists only on the shelves, so it can't be rebuilt from the catalog"
 - **Repeated phrases.** No phrase more than twice in a post; past that it
   reads as a tic.
-  flagged: "Code can't answer that."
-  rewrite: "Time per tenant and failure rate live in Argo history, which is kept for 30 days"
+  flagged: "The catalog can't answer that."
+  rewrite: "Loans per branch are in the desk diary, which is kept for a year"
 - **Em dashes**, anywhere a person reads. Use a period, comma, or
   parentheses.
   lint: em-dash
@@ -342,71 +342,71 @@ each `rewrite:` line into a case it must leave alone, so keep both exact.
   summary leads with the state of things, the good with the bad, rather
   than a list of faults. Name a section in a link or in plain words, not as
   a capitalized title mid-sentence.
-  flagged: "Bottom line: each customer's data sits in its own databases and storage account, and the What to keep section lists the design choices worth building on."
-  rewrite: "Each customer's data is kept apart in its own databases and storage account, and one Terraform module builds every customer the same way. Most of the risk is in what every customer shares and in how the platform is released and run."
+  flagged: "Bottom line: each branch keeps its own shelf list, and the What to keep section lists the habits worth building on."
+  rewrite: "Each branch keeps its own shelf list, and every list uses the same format. Most of the delays are in what the branches share and in how books are returned."
   flagged: "Each finding names the practice it falls short of (Practices page). The main gaps are:"
   rewrite: "These are the biggest gaps against common practice."
-  flagged: "The Roadmap orders these. The first are read-only checks in the live environment, then small changes:"
-  rewrite: "Start with read-only checks in the live environment, then make small changes."
+  flagged: "The Roadmap orders these. The first are counts at the returns desk, then small changes:"
+  rewrite: "Start with counts at the returns desk, then make small changes."
 - **A category label leading each list item** ("For infrastructure as code
   and safe change (framework, pillar), X, Y and Z are…"). The reader gets a
   taxonomy before anything happens. Lead with what is wrong and what it
   causes, then name the practice or framework at the end.
-  flagged: "For infrastructure as code and safe change (Azure Well-Architected, Operational Excellence), the shared Postgres server, networking, Key Vault and backups are outside Terraform, and applies run from laptops with no plan review"
-  rewrite: "Infrastructure changes go straight from a laptop to production. The shared Postgres server, the network, the Key Vault and the backups aren't managed in Terraform, so their settings aren't in any repo, and nobody reviews a Terraform plan before it's applied (Azure Well-Architected)."
-- **A sentence that only lists things, with a count nobody needs** ("runs
-  through about 16 paths: A, B, C, D…"). Say what the list means for the
+  flagged: "For cataloging and safe storage (Library Handbook, Shelving), the shelf labels, opening hours, spare keys and event listings are outside the catalog, and changes are made on paper with no second look"
+  rewrite: "Label changes go straight from a paper slip to the shelf. The shelf labels, opening hours, spare keys and event listings aren't in the catalog, so their history isn't recorded, and nobody checks a label before it's printed (Library Handbook)."
+- **A sentence that only lists things, with a count nobody needs** ("comes
+  from about 9 lists: A, B, C, D…"). Say what the list means for the
   reader instead, and leave the inventory to the page that holds it.
-  flagged: "Reporting runs through about 16 paths: per-tenant BI dashboards, SQL models, older SQL views and procedures, billing dashboards and exports, compliance XML, and rendered reports"
-  rewrite: "Reporting has several code paths that compute the same measures, and they're kept in step by hand, so some have drifted apart."
+  flagged: "The yearly count comes from about 9 lists: branch diaries, loan slips, older card files, van logs, sale receipts, and school forms"
+  rewrite: "The yearly count comes from several lists that record the same loans, and they're kept in step by hand, so some disagree."
 - **A vague verdict** ("in good shape", "in reasonable shape", "solid").
   Say what is good about it.
-  flagged: "The model design, the finance exports and the query path are in good shape."
-  rewrite: "The models are safe to rerun, and the finance exports and the query path check the facility and have tests."
+  flagged: "The card files, the van logs and the front desk are in good shape."
+  rewrite: "The card files are in order, and the van logs and the front desk record every loan and have a named owner."
 - **Clauses that bend the sentence around an abstraction** ("pieces that
-  one failure would take down for every customer"). Say it in the order it
+  one breakdown would stop for every branch"). Say it in the order it
   happens, with a plain subject.
-  flagged: "These are the shared pieces that limit growth, or that one failure would take down for every customer (Bottlenecks page)."
-  rewrite: "These are what growth runs into first. Several are also single points of failure, so one outage reaches every customer."
+  flagged: "These are the shared vans that limit lending, or that one breakdown would stop for every branch (Deliveries page)."
+  rewrite: "These are what a busy month runs into first. Several have no spare, so one breakdown reaches every branch."
 - **Restating what the reader already knows.** In a message, an opening
   that spells out what the writer is obviously doing (what they're
   reviewing, which document they're following) when the context implies it.
   Start with why you're writing.
-  flagged: "What I'm reviewing: the client's code and infrastructure definitions (all repos, Terraform, CI and deployment config), following the SOW."
+  flagged: "What I'm counting: the library's shelves and storerooms (all branches, card files, van logs and returns boxes), following the checklist."
   A review comment saying the writer reviewed the PR is the same thing.
   flagged: "Thanks for the PR! I reviewed it and here are some thoughts."
   rewrite: "Thanks for the PR!"
   lint: restate-opener
   The same goes for an intro that explains where content came from, its
   caveats, or how to use the page, when the reader can tell.
-  flagged: "Drawn from the application and infrastructure repos. They show what the code declares, which may not match what runs. Click any diagram to zoom in."
-  flagged: "These are the declared sources, and what a pod has actually loaded can lag behind them"
-  flagged: "so the diagram shows the declared path and this review could not check the running state"
-  rewrite: "Which build each tenant runs is visible only in the cluster, not in git."
+  flagged: "Drawn from the card files and van logs. They show what was written down, which may not match what is on the shelves. Click any map to zoom in."
+  flagged: "These are the listed hours, and what a branch actually keeps can lag behind them"
+  flagged: "so the map shows the planned route and this count could not check the actual one"
+  rewrite: "Which books each branch has out is visible only at the desk, not in the catalog."
   A summary's opening that tours the other pages ("The Architecture page
   describes…, Findings holds…") is the same filler: the menu already says
   where things are. A scope disclaimer at the top goes too: even a one-line
   "I only looked at the code" was cut. The fix is to delete these, not to
   reword them.
-  flagged: "The Architecture page describes the platform as it is. SOW coverage gives a verdict on every SOW item. Bottlenecks covers shared limits and growth. Findings holds the evidence, options and deeper-dive questions for each concern."
+  flagged: "The Branches page describes the library as it is. The checklist gives an answer for every shelf. Deliveries covers shared vans and busy months. Notes holds the counts, options and longer questions for each branch."
   A scope note written as a label and passive report ("Scope. This review covers…") reads as a form. When the caveat is needed, say it directly, and tell the reader what to do about it.
-  flagged: "Scope. This review covers the code only: every repo as of 18 November 2026. It had no access to Azure or to anything running, so each point describes what the code declares. The running system may differ."
-  rewrite: "Everything here comes from the code in the repos as they stood on November 18, not from Azure or the running system. Where production differs from the code, production is right, so flag any difference you know of."
+  flagged: "Scope. This count covers the shelves only: every branch as of 4 March 2025. It had no access to the storeroom, so each point describes what the labels say. The storeroom may differ."
+  rewrite: "Everything here comes from the shelves as they stood on March 4, not from the storeroom. Where the storeroom differs from the shelves, the storeroom is right, so flag any difference you know of."
   A caveat that earns its place in a brief is filler on a cover, landing page or page subtitle, where it has no job. Cut it there, along with subtitles that restate the page title.
-  flagged: "A code-only review of every repo as of 18 November 2026. Where production differs from the code, production is right, so flag any difference you know of."
+  flagged: "A shelves-only count of every branch as of 4 March 2025. Where the storeroom differs from the shelves, the storeroom is right, so flag any difference you know of."
 - **"What I'll present"** framing when the message is a preview asking for
   steer. Say what you're looking into so the reader can redirect it.
   flagged: "What I'll present:"
 - **Formal organizing phrases** that name a document's structure instead of
-  the subject ("By SOW area", "Per section 3"). Name the areas themselves in
+  the subject ("By checklist area", "Per section 3"). Name the areas themselves in
   plain words.
-  flagged: "By SOW area (architecture, Azure and scaling, releases, site configuration, security and compliance): where common industry practice isn't being followed, and where things are in good shape."
+  flagged: "By checklist area (shelving, vans and routes, returns, opening hours, keys and alarms): where common library practice isn't being followed, and where things are in good shape."
 - **Decorative label lines** above a title: a small product name and date
   (an "eyebrow"), or a date stamp and footer the reader doesn't need. Start
   with the title.
-  flagged: "Atlas · 20 November 2026"
-  A label that categorizes the title under it ("Architecture review · Findings") is the same pattern, since it reads as a byline.
-  flagged: "Architecture review · Preliminary findings"
+  flagged: "Shelfmark · 4 March 2025"
+  A label that categorizes the title under it ("Library count · Notes") is the same pattern, since it reads as a byline.
+  flagged: "Library count · First notes"
 - **Questions to the reader as bullet points.** Ask them in a sentence or
   two of prose.
   flagged: "- Is there anything you expected that isn't on this list?"
@@ -502,8 +502,8 @@ each `rewrite:` line into a case it must leave alone, so keep both exact.
   flagged: "For a solo developer it might be a Mac mini in a closet"
 - **Generic summary sentences.** Replace with the specific mechanism.
   flagged: "The box puts them in one place where you can watch them."
-  flagged: "The vendor is high-value and a dependency. The contract terms on ownership, history access and exit are part of the platform's risk."
-  rewrite: "The client relies on the vendor for most of its code and the base platform, so if the relationship ends, the client keeps only what the contract gives it on code ownership, history and exit."
+  flagged: "The book van is high-value and a dependency. The rental terms on repairs, mileage and return are part of the library's risk."
+  rewrite: "The library relies on the rented van for most deliveries, so if the rental ends, the branches get only the books they already have."
 - **Section wrap-ups that add a new mechanism.** A closing paragraph
   summarizes what the section's pieces achieve together.
   flagged: "Review also covers the write path out of the box…"
@@ -516,20 +516,20 @@ each `rewrite:` line into a case it must leave alone, so keep both exact.
 - **Every list item built as an "X, Y, and Z" triple.** Read aloud, a list
   where each item has three clauses sounds templated. Keep the one or two
   facts that matter and leave the rest to the detail.
-  flagged: "The database server, networking and backups are outside Terraform, changes are applied from laptops, and nothing in code recovers the platform in another region."
-  rewrite: "The database server and networking are outside Terraform, and nothing in code recovers the platform in another region."
+  flagged: "The shelf labels, opening hours and spare keys are outside the catalog, changes are made on paper, and nothing in the catalog says who holds a key."
+  rewrite: "The shelf labels and opening hours are outside the catalog, and nothing in the catalog says who holds a key."
 - **Templated verdict blocks.** A repeated "what it means" paragraph after
   each section that restates the bullets in the same shape. Give a concrete
   consequence for a person, or cut it.
-  flagged: "Nobody can show from code what the database and network look like, a bad apply reaches every tenant at once, and recovery depends on steps that have not been tested."
-  rewrite: "A bad apply from one laptop can change every tenant at once, and if the database server is lost, nobody has tested the way back."
+  flagged: "Nobody can show from the catalog what the shelves look like, a wrong label reaches every branch at once, and finding a book depends on steps that have not been written down."
+  rewrite: "A wrong label from one printer can hide a book in every branch, and if the card files are lost, nobody has tried rebuilding them."
 - **Answers that don't answer.** When a question has a yes or no answer,
   give it first in the sentence, then the facts.
-  flagged: "Can we fail over to another region? The code declares one region per workspace,"
-  rewrite: "Not from anything in code, which declares one region per workspace,"
+  flagged: "Can we lend from another town? The catalog lists one town per card,"
+  rewrite: "Not from anything in the catalog, which lists one town per card,"
 - **A bullet that tacks on an unrelated point.** Give the second point its
   own bullet.
-  flagged: "Offboarding has no procedure for a customer's data"
+  flagged: "Closing a branch has no procedure for its card files"
 
 ## Claims and attribution
 
@@ -537,11 +537,11 @@ each `rewrite:` line into a case it must leave alone, so keep both exact.
   "well built", "the cheapest fix", "the easiest copies", "more places than
   it needs to be"). State what is there and what it does, clinically; the
   reader draws the verdict.
-  flagged: "Each customer's data is kept apart in its own databases and storage account. That's a good base to build on."
-  rewrite: "Each customer's data is kept apart in its own databases and storage account, and one Terraform module builds every customer the same way."
+  flagged: "Each branch keeps its own shelf list. That's a good base to build on."
+  rewrite: "Each branch keeps its own shelf list, and every list uses the same format."
   flagged: "Some of it is well built."
-  flagged: "Customer data is copied to more places than it needs to be."
-  rewrite: "Customer data is copied into four other places."
+  flagged: "Loan slips are copied to more places than they need to be."
+  rewrite: "Loan slips are copied into two other folders."
 - **Overclaiming a tool** when the point is that a system checks outbound
   traffic. Describe the category (block, or allow with an audit record),
   then name products as examples among several, including build-your-own.
@@ -556,11 +556,11 @@ each `rewrite:` line into a case it must leave alone, so keep both exact.
   couldn't see", "the report found"). A review or report doesn't read,
   see or check anything; a person did. Say who did it, usually "I", or state
   the fact about the code ("Running state isn't in the code").
-  flagged: "This review read every repo at the pinned commits on 18 November 2026, without access to Azure or any running system."
-  flagged: "The review couldn't see running state, such as resources made by hand"
-  rewrite: "Running state isn't in the code, such as resources made by hand"
-  flagged: "Code reading shows nothing deploys BI dashboards or datasets, so they are built and rolled out by hand"
-  rewrite: "BI dashboards are built and rolled out by hand, one customer at a time. Nothing in the code deploys them"
+  flagged: "This review read every shelf label on 4 March 2025, without access to the storeroom."
+  flagged: "The review couldn't see the storeroom, such as boxes packed by hand"
+  rewrite: "The storeroom isn't in the catalog, such as boxes packed by hand"
+  flagged: "Catalog reading shows nothing prints the event listings, so they are written and put up by hand"
+  rewrite: "Event listings are written and put up by hand, one branch at a time. Nothing in the catalog prints them"
   lint: document-actor
   rewrite: "The goal is to give the agent free rein inside the box without letting anything harmful leave it."
 - **False justifications.** Give the actual reason.
