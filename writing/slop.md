@@ -156,8 +156,8 @@ each `rewrite:` line into a case it must leave alone, so keep both exact.
   A bold run-in lead ends with a period, not a colon, and the sentence after it stands on its own.
   flagged: "The product is one Django and React app, deployed once per customer: 60 copies in production."
   rewrite: "The product is one Django and React app, and production runs 60 copies of it, one per customer."
-  flagged: "**Customer data exposure: one leaked credential can reach every customer.**"
-  rewrite: "**Customer data exposure.** One leaked credential can reach every customer."
+  flagged: "**Double bookings: one slow webhook can sell the same spot twice.**"
+  rewrite: "**Double bookings.** One slow Stripe webhook can sell the same spot twice."
   flagged: "**Load and cost:** connections, CPU and storage on the shared database server, and node pool use."
   rewrite: "**Load and cost.** Metrics for connections, CPU and storage on the shared database server, and for node pool use, would show which limit growth hits first."
   rewrite: "once per worker pod, which is over a hundred runs of each midnight job today"
@@ -188,8 +188,8 @@ each `rewrite:` line into a case it must leave alone, so keep both exact.
   rewrite: "If the database server fails, the 50 tenants whose apps use it go down, and if the ingress controller fails, 55 of the 60 do."
   flagged: "Whether they still work needs a check in the live environment"
   rewrite: "Someone with live access needs to check whether they still work"
-  flagged: "Isolation inside the BI tool rests on row-level security that only some release paths re-apply, a write-capable DB credential, and one shared secret key"
-  rewrite: "Inside the BI tool, separation between accounts depends on row-level security that only some release paths re-apply."
+  flagged: "Fairness in the waitlist rests on a timestamp that only some clients send, a retry-prone SMS job, and one shared Redis list"
+  rewrite: "In the waitlist, who gets the spot depends on a timestamp that the Android app doesn't send."
 - **"X follows from Y"** for an idea or rule. It announces a justification
   instead of giving one, and the justification usually isn't needed. Cut it
   and say something the reader can use.
@@ -241,8 +241,8 @@ each `rewrite:` line into a case it must leave alone, so keep both exact.
   rewrite: "The laptop gives a security team no other place to enforce a rule, so they ban the tool outright, harmless uses included."
   flagged: "The vendor built most of the platform, and the platform depends on it."
   rewrite: "The vendor built most of the platform, and the client still depends on it for the base code and UI packages."
-  flagged: "a key shared by every tenant reaches every tenant if it leaks"
-  rewrite: "a leaked shared key works in every tenant"
+  flagged: "a coupon shared by every gym discounts every gym if it's posted"
+  rewrite: "a coupon posted on Reddit works at every gym"
 - **Naming sentences.** Introduce the term in use.
   flagged: "I'll call that machine the box."
   rewrite: "Give the agent its own box."
@@ -253,10 +253,10 @@ each `rewrite:` line into a case it must leave alone, so keep both exact.
   flagged: "and organizations handle it differently"
   flagged: "Each new site adds to that load, and several limits are reached at 5x growth."
   rewrite: "Each new site adds manual work, and by 5x growth the worker and batch node pools run out of room on declared requests."
-  flagged: "Customer data leaving through bearer links and outside vendors, each of which needs a data agreement"
-  rewrite: "The red edges carry customer data and the dashed ones may, and each vendor that receives it needs a data agreement"
-  flagged: "The integration vendor, top left, is a third-party platform that scripts hand BI tokens to, and the agent prompts name a demo host"
-  rewrite: "The integration vendor, top left, is a third-party platform. Scripts in the client's repos hand it BI tokens, and prompt files in those repos name a demo host"
+  flagged: "Photos leaving through share links and route-setting apps, each of which needs a photo release"
+  rewrite: "The orange arrows carry climbers' photos and the dotted ones may, and each app that receives them needs a photo release"
+  flagged: "The route-setting app, bottom right, is an outside tool that the kiosk hands wall photos to, and the seed file names a closed gym"
+  rewrite: "The route-setting app, bottom right, is an outside tool. The kiosk hands it wall photos, and the seed file names a gym that closed in 2023"
 - **Odd metaphors.**
   flagged: "code was how that thinking reached the machine"
   rewrite: "Engineering has always been about thinking clearly and communicating intent, and for most of its history that intent was written in code."
@@ -276,8 +276,8 @@ each `rewrite:` line into a case it must leave alone, so keep both exact.
   rewrite: "are a good start, and engineers have relied on them for a long time."
 - **Comparatives with no comparison** ("weaker controls", "less protected").
   Say what the thing is or where it goes.
-  flagged: "Customer data and credentials sit in places with weaker controls."
-  rewrite: "Credentials are in git, and customer data is copied into logs, error tracking and laptop dumps."
+  flagged: "Lost-and-found photos and belay test results sit in places with weaker organization."
+  rewrite: "Belay test results are in a shared Google Sheet, and lost-and-found photos are pasted into the front-desk Slack channel."
 - **Vague verbs that have to be decoded** ("has lasted"). Say what is
   measurably true.
   flagged: "and more of the 2025 work has lasted"
@@ -352,8 +352,8 @@ each `rewrite:` line into a case it must leave alone, so keep both exact.
   and safe change (framework, pillar), X, Y and Z are…"). The reader gets a
   taxonomy before anything happens. Lead with what is wrong and what it
   causes, then name the practice or framework at the end.
-  flagged: "For infrastructure as code and safe change (Azure Well-Architected, Operational Excellence), the shared Postgres server, networking, Key Vault and backups are outside Terraform, and applies run from laptops with no plan review"
-  rewrite: "Infrastructure changes go straight from a laptop to production. The shared Postgres server, the network, the Key Vault and the backups aren't managed in Terraform, so their settings aren't in any repo, and nobody reviews a Terraform plan before it's applied (Azure Well-Architected)."
+  flagged: "For accessibility and readable text (WCAG 2.2, Perceivable), the wristband colors, the route grades, the class calendar and the error messages rely on color alone, and new screens ship from Figma with no contrast check"
+  rewrite: "A color-blind climber can't tell a full class from an open one. The class calendar, the route grades and the error messages use red and green with no label, and nobody checks contrast before a new screen ships (WCAG 2.2)."
 - **A sentence that only lists things, with a count nobody needs** ("runs
   through about 16 paths: A, B, C, D…"). Say what the list means for the
   reader instead, and leave the inventory to the page that holds it.
@@ -521,8 +521,8 @@ each `rewrite:` line into a case it must leave alone, so keep both exact.
 - **Templated verdict blocks.** A repeated "what it means" paragraph after
   each section that restates the bullets in the same shape. Give a concrete
   consequence for a person, or cut it.
-  flagged: "Nobody can show from code what the database and network look like, a bad apply reaches every tenant at once, and recovery depends on steps that have not been tested."
-  rewrite: "A bad apply from one laptop can change every tenant at once, and if the database server is lost, nobody has tested the way back."
+  flagged: "Nobody can show from the app what the wall looks like, a wrong grade reaches every climber at once, and finding a route depends on tags that have not been photographed."
+  rewrite: "A climber who filters for 5.9 gets sent to a 5.11 when a setter mistypes the grade, and the only way to report it is to tell the front desk."
 - **Answers that don't answer.** When a question has a yes or no answer,
   give it first in the sentence, then the facts.
   flagged: "Can we fail over to another region? The code declares one region per workspace,"
