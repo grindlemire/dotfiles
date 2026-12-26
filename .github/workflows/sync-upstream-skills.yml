@@ -4,7 +4,10 @@
 #
 # This runs on the GitHub mirror, where nothing can be merged: GitStack is the
 # source of truth. So the job works in a GitStack clone and pushes there, with
-# the GS_TOKEN secret, an agent token (`gs login --agent`).
+# the GS_TOKEN secret: a scoped token that reads this repo and pushes only
+# the sync-upstream-skills branch. It expires; to replace it, run
+#   gs token create --repo grindlemire/dotfiles --push sync-upstream-skills --expires 365d
+# and store the token it prints as the GS_TOKEN secret.
 #
 # One review on the sync-upstream-skills branch at a time. While it's open,
 # later runs add commits to it; once it has landed (or was abandoned), the
